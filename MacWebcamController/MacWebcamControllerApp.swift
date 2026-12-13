@@ -6,7 +6,8 @@ import Observation
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let cameraManager = CameraManager(autoStart: false)
-    private let viewModel = CameraViewModel()
+    let viewModel = CameraViewModel()
+    private let hotKeys = PresetHotKeys()
     private let previewController = CameraPreviewController()
     private lazy var diagnosticsViewModel = CameraDiagnosticsViewModel(cameraViewModel: viewModel)
     let textSize = AppTextSize()
@@ -22,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Hosted unit tests use isolated settings and mock cameras. Never restore
+        // real hardware settings or register the user's shortcuts in the test host.
+        guard NSClassFromString("XCTestCase") == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem = item
         if let button = item.button {
@@ -39,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
                                                name: NSWindow.willCloseNotification, object: nil)
+        hotKeys.start(viewModel)
         observeCameras()
         Task { @MainActor [weak self] in
             self?.cameraManager.startDiscovery()
@@ -47,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+        hotKeys.stop()
     }
 
     private func ensurePopoverContent() {
@@ -73,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        viewModel.presetSync.refreshIfAutomatic()
         cameraManager.checkPermissionState()
     }
 
@@ -92,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if popover.isShown {
             popover.performClose(nil)
         } else {
+            viewModel.presetSync.refreshIfAutomatic()
             ensurePopoverContent()
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         }
@@ -231,8 +239,9 @@ struct MacWebcamControllerApp: App {
     var body: some Scene {
         Settings {
             SettingsView(openDiagnostics: { appDelegate.showDiagnosticsWindow() })
+                .environment(appDelegate.viewModel)
                 .appTextSize(appDelegate.textSize)
-                .frame(width: 440, height: 500)
+                .frame(width: 440, height: 540)
         }
         .commands {
             CommandGroup(replacing: .appSettings) {

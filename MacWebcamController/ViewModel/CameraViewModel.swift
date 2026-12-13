@@ -30,6 +30,12 @@ final class CameraViewModel {
 
     // Presets
     var presets: [CameraPreset] = []
+    var activePresetID: UUID?
+    var undoSnapshot: (settings: CameraPreset, activeID: UUID?)?
+    var lastManualChange: (control: UVCControl, at: ContinuousClock.Instant)?
+    var applyingSnapshot = false
+    let presetSync = PresetSync()
+    var unavailableShortcuts: Set<Int> = []
 
     // Diagnostics: runtime failed UVC requests
     private(set) var failedControlRequests: [FailedControlRequest] = []
@@ -41,7 +47,7 @@ final class CameraViewModel {
     @ObservationIgnored private let failureLog = ControlFailureLog()
 
     @ObservationIgnored private var loadRequest: CameraLoadRequest?
-    @ObservationIgnored private let persistence: SettingsPersistence
+    @ObservationIgnored let persistence: SettingsPersistence
     @ObservationIgnored private var potentiallyDriftedControls: Set<UVCControl> = []
 
     init(persistence: SettingsPersistence = SettingsPersistence(),
@@ -110,7 +116,12 @@ final class CameraViewModel {
         focusAutoEnabled = false
         focusAutoSupported = false
 
+        activePresetID = nil
+        undoSnapshot = nil
+        lastManualChange = nil
         presets = camera.map { persistence.loadPresets(cameraID: $0.id) } ?? []
+
+        presetSync.select(camera?.id, model: self)
 
         guard let camera, let device = camera.uvcDevice else {
             #if DEBUG
@@ -126,7 +137,7 @@ final class CameraViewModel {
         let cameraID = camera.id
         ioQueue.async { [weak self] in
             guard let self else { return }
-            self.loadControls(from: device, cameraID: cameraID, request: request, bypassCache: bypassCache)
+            self.loadControls(from: device, cameraID: cameraID, request: request, bypassCache: bypassCache, applyDefault: !bypassCache)
         }
     }
 
@@ -186,6 +197,7 @@ final class CameraViewModel {
         cameraID: String,
         request: CameraLoadRequest,
         bypassCache: Bool = false,
+        applyDefault: Bool,
         retryCount: Int = 0
     ) {
         var updated: [UVCControl: ControlState] = [:]
@@ -363,7 +375,7 @@ final class CameraViewModel {
             #endif
             ioQueue.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 guard !request.isCancelled else { return }
-                self?.loadControls(from: device, cameraID: cameraID, request: request, bypassCache: true, retryCount: 1)
+                self?.loadControls(from: device, cameraID: cameraID, request: request, bypassCache: true, applyDefault: applyDefault, retryCount: 1)
             }
             return
         }
@@ -398,6 +410,9 @@ final class CameraViewModel {
             self.focusAutoSupported = focusAutoSupported
             self.focusAutoEnabled = focusAutoEnabled
             self.isLoading = false
+            if applyDefault, let preset = self.presets.first(where: { $0.isDefault == true }) {
+                self.applyPreset(preset)
+            }
         }
     }
 
@@ -422,6 +437,7 @@ final class CameraViewModel {
             return
         }
 
+        rememberForUndo(control)
         // Optimistic UI update (scoped to this control's observable box)
         updateSingleControl(control, value: value, error: .some(nil))
         let cameraID = camera.id
@@ -531,6 +547,7 @@ final class CameraViewModel {
               let device = camera.uvcDevice,
               autoExposureSupported,
               autoExposureEnabled != enabled else { return }
+        rememberForUndo()
         autoExposureEnabled = enabled
         if !enabled {
             potentiallyDriftedControls.formUnion([.exposureAbsolute, .gain, .backlightCompensation])
@@ -568,6 +585,7 @@ final class CameraViewModel {
               let device = camera.uvcDevice,
               whiteBalanceAutoSupported,
               whiteBalanceAutoEnabled != enabled else { return }
+        rememberForUndo()
         whiteBalanceAutoEnabled = enabled
         if !enabled {
             potentiallyDriftedControls.insert(.whiteBalanceTemperature)
@@ -605,6 +623,7 @@ final class CameraViewModel {
               let device = camera.uvcDevice,
               focusAutoSupported,
               focusAutoEnabled != enabled else { return }
+        rememberForUndo()
         focusAutoEnabled = enabled
         if !enabled {
             potentiallyDriftedControls.insert(.focusAbsolute)
@@ -638,6 +657,9 @@ final class CameraViewModel {
     }
 
     func resetToDefaults() {
+        rememberForUndo()
+        applyingSnapshot = true
+        defer { applyingSnapshot = false }
         for control in UVCControl.allCases {
             guard let state = controls[control], state.isSupported else { continue }
             guard !control.isManagedAutomatically(
@@ -659,91 +681,6 @@ final class CameraViewModel {
         setValue(state.defaultValue, for: control)
     }
 
-    // MARK: - Presets
-
-    private func currentPresetValues() -> [String: Int] {
-        controls.reduce(into: [String: Int]()) { values, entry in
-            let (control, state) = entry
-            guard state.isSupported,
-                  !control.isManagedAutomatically(
-                      autoExposure: autoExposureEnabled,
-                      autoWhiteBalance: whiteBalanceAutoEnabled,
-                      autoFocus: focusAutoEnabled
-                  ) else { return }
-            values[control.rawValue] = state.currentValue
-        }
-    }
-
-    func savePreset(name: String) {
-        guard let cameraID = selectedCamera?.id else { return }
-        let preset = CameraPreset(
-            name: name,
-            values: currentPresetValues(),
-            autoExposureEnabled: autoExposureSupported ? autoExposureEnabled : nil,
-            whiteBalanceAutoEnabled: whiteBalanceAutoSupported ? whiteBalanceAutoEnabled : nil,
-            focusAutoEnabled: focusAutoSupported ? focusAutoEnabled : nil
-        )
-        presets.append(preset)
-        persistence.savePresets(presets, cameraID: cameraID)
-    }
-
-    func applyPreset(_ preset: CameraPreset) {
-        // Disable automatic modes before applying their manual values. All USB
-        // operations use the same serial queue, so this ordering also reaches the
-        // camera in the correct sequence. Automatic modes are enabled afterwards,
-        // allowing the saved manual baseline to be restored first.
-        if preset.autoExposureEnabled == false, autoExposureSupported {
-            setAutoExposure(false)
-        }
-        if preset.whiteBalanceAutoEnabled == false, whiteBalanceAutoSupported {
-            setWhiteBalanceAuto(false)
-        }
-        if preset.focusAutoEnabled == false, focusAutoSupported {
-            setFocusAuto(false)
-        }
-
-        // A nil mode is from an older preset. In that case retain the current
-        // mode and avoid writing a manual value while that mode is active.
-        let effectiveAutoExposure = preset.autoExposureEnabled ?? autoExposureEnabled
-        let effectiveAutoWhiteBalance = preset.whiteBalanceAutoEnabled ?? whiteBalanceAutoEnabled
-        let effectiveAutoFocus = preset.focusAutoEnabled ?? focusAutoEnabled
-
-        for (rawValue, value) in preset.values {
-            guard let control = UVCControl(rawValue: rawValue) else { continue }
-            guard !control.isManagedAutomatically(
-                autoExposure: effectiveAutoExposure,
-                autoWhiteBalance: effectiveAutoWhiteBalance,
-                autoFocus: effectiveAutoFocus
-            ) else { continue }
-            setValue(value, for: control)
-        }
-
-        if preset.autoExposureEnabled == true, autoExposureSupported {
-            setAutoExposure(true)
-        }
-        if preset.whiteBalanceAutoEnabled == true, whiteBalanceAutoSupported {
-            setWhiteBalanceAuto(true)
-        }
-        if preset.focusAutoEnabled == true, focusAutoSupported {
-            setFocusAuto(true)
-        }
-    }
-
-    func updatePreset(_ preset: CameraPreset) {
-        guard let cameraID = selectedCamera?.id,
-              let index = presets.firstIndex(where: { $0.id == preset.id }) else { return }
-        presets[index].values = currentPresetValues()
-        presets[index].autoExposureEnabled = autoExposureSupported ? autoExposureEnabled : nil
-        presets[index].whiteBalanceAutoEnabled = whiteBalanceAutoSupported ? whiteBalanceAutoEnabled : nil
-        presets[index].focusAutoEnabled = focusAutoSupported ? focusAutoEnabled : nil
-        persistence.savePresets(presets, cameraID: cameraID)
-    }
-
-    func deletePreset(_ preset: CameraPreset) {
-        guard let cameraID = selectedCamera?.id else { return }
-        presets.removeAll { $0.id == preset.id }
-        persistence.savePresets(presets, cameraID: cameraID)
-    }
 }
 
 /// Cancellation is read on the USB queue and written by the main actor.

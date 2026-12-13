@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		A100000001 /* MacWebcamControllerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000001 /* MacWebcamControllerApp.swift */; };
 		A100000002 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000002 /* MenuBarView.swift */; };
+		A100000045 /* PresetHotKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000045 /* PresetHotKeys.swift */; };
+		A100000041 /* PresetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000041 /* PresetViews.swift */; };
 		A100000003 /* MainWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000003 /* MainWindowView.swift */; };
 		A100000004 /* ControlSliderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000004 /* ControlSliderView.swift */; };
 		A100000005 /* CameraPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000005 /* CameraPickerView.swift */; };
@@ -16,6 +18,7 @@
 		A100000007 /* CameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000007 /* CameraManager.swift */; };
 		A100000008 /* CameraInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000008 /* CameraInfo.swift */; };
 		A100000009 /* CameraViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000009 /* CameraViewModel.swift */; };
+		A100000042 /* PresetActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000042 /* PresetActions.swift */; };
 		A100000010 /* ControlState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000010 /* ControlState.swift */; };
 		A100000011 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B100000011 /* Assets.xcassets */; };
 		A100000012 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B100000012 /* AVFoundation.framework */; };
@@ -26,6 +29,8 @@
 		A100000017 /* UVCDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000019 /* UVCDeviceDiscovery.swift */; };
 		A100000018 /* IOUSBHost.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B100000021 /* IOUSBHost.framework */; };
 		A100000019 /* SettingsPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000022 /* SettingsPersistence.swift */; };
+		A100000044 /* PresetSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000044 /* PresetSync.swift */; };
+		A100000043 /* CameraPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000043 /* CameraPreset.swift */; };
 		A100000020 /* UVCControlProber.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000023 /* UVCControlProber.swift */; };
 		A100000021 /* CameraPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000024 /* CameraPreviewView.swift */; };
 		A100000022 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000025 /* SettingsView.swift */; };
@@ -59,6 +64,8 @@
 /* Begin PBXFileReference section */
 		B100000001 /* MacWebcamControllerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWebcamControllerApp.swift; sourceTree = "<group>"; };
 		B100000002 /* MenuBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarView.swift; sourceTree = "<group>"; };
+		B100000045 /* PresetHotKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresetHotKeys.swift; sourceTree = "<group>"; };
+		B100000041 /* PresetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresetViews.swift; sourceTree = "<group>"; };
 		B100000003 /* MainWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowView.swift; sourceTree = "<group>"; };
 		B100000004 /* ControlSliderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlSliderView.swift; sourceTree = "<group>"; };
 		B100000005 /* CameraPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPickerView.swift; sourceTree = "<group>"; };
@@ -66,6 +73,7 @@
 		B100000007 /* CameraManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraManager.swift; sourceTree = "<group>"; };
 		B100000008 /* CameraInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraInfo.swift; sourceTree = "<group>"; };
 		B100000009 /* CameraViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraViewModel.swift; sourceTree = "<group>"; };
+		B100000042 /* PresetActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresetActions.swift; sourceTree = "<group>"; };
 		B100000010 /* ControlState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlState.swift; sourceTree = "<group>"; };
 		B100000011 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B100000012 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
@@ -79,6 +87,8 @@
 		B100000020 /* MacWebcamController.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacWebcamController.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B100000021 /* IOUSBHost.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOUSBHost.framework; path = System/Library/Frameworks/IOUSBHost.framework; sourceTree = SDKROOT; };
 		B100000022 /* SettingsPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPersistence.swift; sourceTree = "<group>"; };
+		B100000044 /* PresetSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresetSync.swift; sourceTree = "<group>"; };
+		B100000043 /* CameraPreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPreset.swift; sourceTree = "<group>"; };
 		B100000023 /* UVCControlProber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCControlProber.swift; sourceTree = "<group>"; };
 		B100000024 /* CameraPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPreviewView.swift; sourceTree = "<group>"; };
 		B100000025 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -152,6 +162,8 @@
 			isa = PBXGroup;
 			children = (
 				B100000002 /* MenuBarView.swift */,
+				B100000045 /* PresetHotKeys.swift */,
+				B100000041 /* PresetViews.swift */,
 				B100000003 /* MainWindowView.swift */,
 				B100000004 /* ControlSliderView.swift */,
 				B100000005 /* CameraPickerView.swift */,
@@ -199,6 +211,7 @@
 			isa = PBXGroup;
 			children = (
 				B100000009 /* CameraViewModel.swift */,
+				B100000042 /* PresetActions.swift */,
 				B100000010 /* ControlState.swift */,
 			);
 			path = ViewModel;
@@ -208,6 +221,8 @@
 			isa = PBXGroup;
 			children = (
 				B100000022 /* SettingsPersistence.swift */,
+				B100000044 /* PresetSync.swift */,
+				B100000043 /* CameraPreset.swift */,
 			);
 			path = Persistence;
 			sourceTree = "<group>";
@@ -349,6 +364,8 @@
 			files = (
 				A100000001 /* MacWebcamControllerApp.swift in Sources */,
 				A100000002 /* MenuBarView.swift in Sources */,
+				A100000045 /* PresetHotKeys.swift in Sources */,
+				A100000041 /* PresetViews.swift in Sources */,
 				A100000003 /* MainWindowView.swift in Sources */,
 				A100000004 /* ControlSliderView.swift in Sources */,
 				A100000005 /* CameraPickerView.swift in Sources */,
@@ -356,12 +373,15 @@
 				A100000007 /* CameraManager.swift in Sources */,
 				A100000008 /* CameraInfo.swift in Sources */,
 				A100000009 /* CameraViewModel.swift in Sources */,
+				A100000042 /* PresetActions.swift in Sources */,
 				A100000010 /* ControlState.swift in Sources */,
 				A100000014 /* UVCConstants.swift in Sources */,
 				A100000015 /* UVCDevice.swift in Sources */,
 				A100000016 /* UVCDescriptorParser.swift in Sources */,
 				A100000017 /* UVCDeviceDiscovery.swift in Sources */,
 				A100000019 /* SettingsPersistence.swift in Sources */,
+				A100000044 /* PresetSync.swift in Sources */,
+				A100000043 /* CameraPreset.swift in Sources */,
 				A100000020 /* UVCControlProber.swift in Sources */,
 				A100000021 /* CameraPreviewView.swift in Sources */,
 				A100000022 /* SettingsView.swift in Sources */,

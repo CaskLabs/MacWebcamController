@@ -21,6 +21,67 @@ final class SettingsPersistenceTests: XCTestCase {
         super.tearDown()
     }
 
+    func testPortablePresetFileRoundTripAndValidation() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var preset = CameraPreset(name: "Portrait", values: ["brightness": 8])
+        preset.favorite = true
+        preset.groups = [.brightness]
+        preset.tint = .green
+        preset.icon = "person"
+        preset.isDefault = true
+        preset.shortcut = 8
+        persistence.savePresets([preset], cameraID: "local")
+        XCTAssertEqual(persistence.loadPresets(cameraID: "local"), [preset])
+        try PresetFile.encode([preset]).write(to: url)
+        let loaded = try PresetFile.read(url)
+        XCTAssertEqual(loaded, [preset.portable])
+        XCTAssertNil(loaded.first?.shortcut)
+        XCTAssertNil(loaded.first?.isDefault)
+        try PresetFile.encode([preset, preset]).write(to: url)
+        XCTAssertThrowsError(try PresetFile.read(url))
+        preset.groups = []
+        try PresetFile.encode([preset]).write(to: url)
+        XCTAssertThrowsError(try PresetFile.read(url))
+        try Data("bad json".utf8).write(to: url)
+        XCTAssertThrowsError(try PresetFile.read(url))
+    }
+
+    func testSyncPullPushConflictAndDisconnect() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = CameraPreset(name: "Original", values: ["brightness": 8])
+        var local = original
+        local.name = "Local"
+        var remote = original
+        remote.name = "Remote"
+        let link = PresetLink(url: url, baseline: [original])
+        persistence.saveLink(link, cameraID: "camera")
+        XCTAssertEqual(persistence.loadLink(cameraID: "camera"), link)
+        try PresetFile.encode([original]).write(to: url)
+        XCTAssertEqual(try link.reconcile([local]), [local])
+        XCTAssertEqual(try PresetFile.read(url), [local])
+        try PresetFile.encode([remote]).write(to: url)
+        XCTAssertEqual(try link.reconcile([original]), [remote])
+        XCTAssertThrowsError(try link.reconcile([local]))
+        XCTAssertEqual(try PresetFile.read(url), [remote])
+        persistence.saveLink(nil, cameraID: "camera")
+        XCTAssertNil(persistence.loadLink(cameraID: "camera"))
+    }
+
+    func testMigrationKeepsOnlyOneDefaultAndShortcut() {
+        var old = CameraPreset(name: "Old", values: [:])
+        old.isDefault = true
+        old.shortcut = 1
+        var new = old.duplicate()
+        new.isDefault = true
+        new.shortcut = 1
+        persistence.savePresets([old], cameraID: "old")
+        persistence.savePresets([new], cameraID: "new")
+        persistence.migrateCameraData(from: "old", to: "new")
+        XCTAssertEqual(persistence.loadPresets(cameraID: "new"), [new, old.portable])
+    }
+
     func testSavesLoadsAndClearsControlValuesPerCamera() {
         persistence.save(value: -12, for: .brightness, cameraID: "camera-a")
 

@@ -22,6 +22,7 @@ enum AppearanceMode: String, CaseIterable {
 struct SettingsView: View {
     let openDiagnostics: () -> Void
     @Environment(AppTextSize.self) private var textSize
+    @Environment(CameraViewModel.self) private var model
     @AppStorage("appearanceMode") private var appearanceRaw: String = AppearanceMode.system.rawValue
     @AppStorage("showPreviewInMenuBar") private var showPreviewInMenuBar = false
     @State private var launchAtLogin: Bool = false
@@ -76,6 +77,7 @@ struct SettingsView: View {
                         setLaunchAtLogin(enabled)
                     }
             }
+            PresetSyncSettings().id(model.selectedCameraID)
 
             Section("Diagnostics & Compatibility") {
                 VStack(alignment: .leading, spacing: 8) {
@@ -106,5 +108,79 @@ struct SettingsView: View {
             // Revert toggle if it failed
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
         }
+    }
+}
+
+private struct PresetSyncSettings: View {
+    @Environment(CameraViewModel.self) private var model
+    @State private var automatic = true
+    @State private var fileError: String?
+
+    private var sync: PresetSync { model.presetSync }
+
+    private var mode: Binding<Bool> {
+        Binding(
+            get: { sync.link == nil ? automatic : sync.isAutomatic },
+            set: { value in
+                automatic = value
+                if sync.link != nil { sync.setAutomatic(value) }
+            }
+        )
+    }
+
+    var body: some View {
+        Section("Preset Sync") {
+            if let camera = model.selectedCamera {
+                LabeledContent("Camera", value: camera.name)
+                Picker("Sync", selection: mode) {
+                    Text("Automatic").tag(true)
+                    Text("Manual").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .disabled(sync.isSyncing)
+                Text(mode.wrappedValue
+                     ? "Checks when presets or the shared file change, when you select this camera and when you return to the app."
+                     : "After linking, presets sync only when you click Sync Now.")
+                    .foregroundStyle(.secondary)
+                if let link = sync.link {
+                    LabeledContent("Shared file") {
+                        Button(link.url.lastPathComponent) {
+                            NSWorkspace.shared.activateFileViewerSelecting([link.url])
+                        }
+                        .buttonStyle(.link)
+                        .lineLimit(1)
+                        .help(link.url.path)
+                    }
+                    if sync.isSyncing {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Syncing…")
+                        }
+                    } else if let checked = link.lastChecked {
+                        LabeledContent("Last file check", value: checked.formatted(date: .abbreviated, time: .standard))
+                    }
+                    if let error = sync.error {
+                        Text(error).foregroundStyle(.red)
+                    }
+                    HStack {
+                        Button("Sync Now") { sync.refresh() }
+                        Spacer()
+                        Button("Disconnect") { sync.disconnect() }
+                            .help("Keep both copies and stop syncing")
+                    }
+                    .disabled(sync.isSyncing)
+                } else {
+                    Text("Presets are local. Create a file in iCloud Drive and link it on your other Mac, or choose another shared folder.")
+                        .foregroundStyle(.secondary)
+                    PresetFileButtons(fileError: $fileError, sync: true, automatic: automatic)
+                }
+                if let fileError {
+                    Text(fileError).foregroundStyle(.red)
+                }
+            } else {
+                Text("Select a camera to set up preset sync.").foregroundStyle(.secondary)
+            }
+        }
+        .onChange(of: sync.link?.url) { fileError = nil }
     }
 }
