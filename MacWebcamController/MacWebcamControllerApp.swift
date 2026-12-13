@@ -7,6 +7,7 @@ import Observation
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let cameraManager = CameraManager(autoStart: false)
     private let viewModel = CameraViewModel()
+    private let hotKeys = PresetHotKeys()
     private let previewController = CameraPreviewController()
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
@@ -18,6 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Hosted unit tests use isolated settings and mock cameras. Never restore
+        // real hardware settings or register the user's shortcuts in the test host.
+        guard NSClassFromString("XCTestCase") == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem = item
         if let button = item.button {
@@ -29,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.behavior = .transient
         NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
                                                name: NSWindow.willCloseNotification, object: nil)
+        hotKeys.start(viewModel)
         observeCameras()
         Task { @MainActor [weak self] in
             self?.cameraManager.startDiscovery()
@@ -56,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         handleCameraListChange(cameras)
     }
+
+    func applicationWillTerminate(_ notification: Notification) { hotKeys.stop() }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         cameraManager.checkPermissionState()

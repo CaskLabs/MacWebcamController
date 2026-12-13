@@ -1,28 +1,5 @@
 import Foundation
 
-// MARK: - Camera Preset
-
-struct CameraPreset: Codable, Identifiable {
-    var id: UUID
-    var name: String
-    var values: [String: Int]  // UVCControl.rawValue → Int
-    var autoExposureEnabled: Bool?
-    var whiteBalanceAutoEnabled: Bool?
-    var focusAutoEnabled: Bool?
-
-    init(name: String, values: [String: Int],
-         autoExposureEnabled: Bool? = nil,
-         whiteBalanceAutoEnabled: Bool? = nil,
-         focusAutoEnabled: Bool? = nil) {
-        self.id = UUID()
-        self.name = name
-        self.values = values
-        self.autoExposureEnabled = autoExposureEnabled
-        self.whiteBalanceAutoEnabled = whiteBalanceAutoEnabled
-        self.focusAutoEnabled = focusAutoEnabled
-    }
-}
-
 // MARK: - Settings Persistence
 
 /// Saves and restores per-camera UVC control values using UserDefaults.
@@ -96,6 +73,9 @@ struct SettingsPersistence: @unchecked Sendable {
             save(value: value, for: control, cameraID: newCameraID)
         }
 
+        if loadLink(cameraID: newCameraID) == nil, let link = loadLink(cameraID: oldCameraID) {
+            saveLink(link, cameraID: newCameraID)
+        }
         let oldPresets = loadPresets(cameraID: oldCameraID)
         guard !oldPresets.isEmpty else { return }
         // Never replace unreadable target data with a partial migration.
@@ -108,8 +88,13 @@ struct SettingsPersistence: @unchecked Sendable {
             targetPresets = []
         }
         let existingIDs = Set(targetPresets.map(\.id))
-        savePresets(targetPresets + oldPresets.filter { !existingIDs.contains($0.id) },
-                    cameraID: newCameraID)
+        var merged = targetPresets
+        for var preset in oldPresets where !existingIDs.contains(preset.id) {
+            if merged.contains(where: { $0.isDefault == true }) { preset.isDefault = nil }
+            if merged.contains(where: { $0.shortcut == preset.shortcut }) { preset.shortcut = nil }
+            merged.append(preset)
+        }
+        savePresets(merged, cameraID: newCameraID)
     }
 
     // MARK: - Cached Hardware Control Ranges
@@ -156,6 +141,15 @@ struct SettingsPersistence: @unchecked Sendable {
     func savePresets(_ presets: [CameraPreset], cameraID: String) {
         guard let data = try? JSONEncoder().encode(presets) else { return }
         defaults.set(data, forKey: presetsKey(for: cameraID))
+    }
+
+    func loadLink(cameraID: String) -> PresetLink? {
+        guard let data = defaults.data(forKey: "presetLink.\(cameraID)") else { return nil }
+        return try? JSONDecoder().decode(PresetLink.self, from: data)
+    }
+
+    func saveLink(_ link: PresetLink?, cameraID: String) {
+        defaults.set(link.flatMap { try? JSONEncoder().encode($0) }, forKey: "presetLink.\(cameraID)")
     }
 
     // MARK: - Last Selected Camera

@@ -1,8 +1,213 @@
+import Carbon
+import SwiftUI
 import XCTest
 import Observation
 @testable import MacWebcamController
 
 final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
+    @MainActor
+    func testHotKeyDispatchAppliesBoundPreset() async throws {
+        let suite = "Presets.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults), ioQueue: queue)
+        let device = TestCameraDevice()
+        await load(model, device: device)
+        var preset = CameraPreset(name: "Shortcut", values: ["brightness": 13])
+        preset.shortcut = 8
+        model.savePreset(preset, capture: false)
+        let keys = PresetHotKeys()
+        keys.start(model)
+        defer { keys.stop() }
+        try XCTSkipIf(model.unavailableShortcuts.contains(8), "Global shortcut already in use")
+        // Deliver only to this test process, without synthesizing system keystrokes.
+        var event: EventRef?
+        XCTAssertEqual(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+                                   0, 0, &event), noErr)
+        let press = try XCTUnwrap(event)
+        defer { ReleaseEvent(press) }
+        var id = EventHotKeyID(signature: PresetHotKeys.signature, id: 8)
+        XCTAssertEqual(SetEventParameter(press, EventParamName(kEventParamDirectObject),
+                                         EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id), noErr)
+        XCTAssertEqual(SendEventToEventTarget(press, GetApplicationEventTarget()), noErr)
+        await drain(queue)
+        XCTAssertEqual(model.activePresetID, preset.id)
+        XCTAssertEqual(device.writes, [13])
+    }
+
+    @MainActor
+    func testLinkedLibraryRefreshKeepsLocalBindingsAndDoesNotApplyRemoteEdit() async throws {
+        let suite = "Presets.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        let model = CameraViewModel(persistence: persistence)
+        let device = TestCameraDevice()
+        await load(model, device: device)
+        var preset = CameraPreset(name: "Local", values: ["brightness": 8])
+        preset.isDefault = true
+        preset.shortcut = 9
+        model.savePreset(preset, capture: true)
+        try PresetFile.encode([preset]).write(to: url)
+        model.presetSync.connect(to: url, contents: [preset.portable])
+        defer { model.presetSync.disconnect() }
+        var remote = preset.portable
+        remote.values["brightness"] = 23
+        try PresetFile.encode([remote]).write(to: url, options: .atomic)
+        let pulled = expectation(description: "Remote edit pulled")
+        withObservationTracking {
+            _ = model.presets
+        } onChange: {
+            pulled.fulfill()
+        }
+        model.presetSync.refresh()
+        await fulfillment(of: [pulled], timeout: 3)
+        XCTAssertNil(model.presetSync.error)
+        XCTAssertTrue(model.activePresetModified)
+        XCTAssertEqual(model.activePreset?.shortcut, 9)
+        XCTAssertEqual(model.activePreset?.isDefault, true)
+        XCTAssertTrue(device.writes.isEmpty)
+        XCTAssertEqual(persistence.loadPresets(cameraID: "camera").first?.portable, remote)
+    }
+
+    @MainActor
+    func testPresetViewsLayOutWithMockCamera() async {
+        let suite = "Presets.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        await load(model, device: TestCameraDevice())
+        var preset = CameraPreset(name: "Meeting", values: [:])
+        preset.favorite = true
+        preset.groups = [.brightness]
+        model.savePreset(preset, capture: true)
+        let panel = NSHostingView(rootView: VStack {
+            PresetsSection()
+            QuickPresets()
+            UndoCameraButton()
+        }.environment(model).frame(width: 320))
+        XCTAssertGreaterThan(panel.fittingSize.height, 60)
+        let editor = NSHostingView(rootView: PresetEditor(draft: preset).environment(model))
+        XCTAssertGreaterThan(editor.fittingSize.height, 300)
+    }
+
+    @MainActor
+    func testPresetCaptureEditApplyModifiedAndUndo() async throws {
+        let suite = "Presets.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: persistence, ioQueue: queue)
+        let device = TestCameraDevice()
+        await load(model, device: device)
+        var preset = CameraPreset(name: " Desk ", values: [:])
+        preset.groups = [.brightness]
+        preset.shortcut = 1
+        model.savePreset(preset, capture: true)
+        var edited = try XCTUnwrap(model.activePreset)
+        XCTAssertEqual(edited.name, "Desk")
+        XCTAssertEqual(edited.values, ["brightness": 8])
+        model.setValue(13, for: .brightness)
+        model.setValue(18, for: .brightness)
+        XCTAssertTrue(model.activePresetModified)
+        model.undoCameraChange()
+        XCTAssertEqual(model.controls[.brightness]?.currentValue, 8)
+        XCTAssertFalse(model.activePresetModified)
+        model.setValue(18, for: .brightness)
+        edited.name = "Day"
+        edited.favorite = true
+        model.savePreset(edited, capture: false)
+        XCTAssertTrue(model.activePresetModified)
+        model.applyPreset(edited)
+        await drain(queue)
+        XCTAssertEqual(device.writes.last, 8)
+        XCTAssertFalse(model.activePresetModified)
+        model.undoCameraChange()
+        await drain(queue)
+        XCTAssertEqual(device.writes.last, 18)
+        XCTAssertTrue(model.activePresetModified)
+        model.savePreset(edited, capture: true)
+        XCTAssertEqual(model.activePreset?.values["brightness"], 18)
+        XCTAssertFalse(model.activePresetModified)
+        let copy = edited.duplicate()
+        XCTAssertNil(copy.shortcut)
+        model.savePreset(copy, capture: false)
+        model.storePresets(Array(model.presets.reversed()))
+        XCTAssertEqual(persistence.loadPresets(cameraID: "camera").map(\.id), [copy.id, edited.id])
+        model.selectCamera(nil)
+        XCTAssertNil(model.activePreset)
+        XCTAssertNil(model.undoSnapshot)
+    }
+
+    @MainActor
+    func testPartialPresetLeavesUnrelatedAutoModeAndValuesUntouched() async {
+        let suite = "Presets.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults), ioQueue: queue)
+        let device = TestCameraDevice(focusAuto: true)
+        await load(model, device: device)
+        var light = CameraPreset(name: "Light", values: ["brightness": 17], focusAutoEnabled: false)
+        light.groups = [.brightness]
+        model.applyPreset(light)
+        await drain(queue)
+        XCTAssertEqual(device.writes, [18])
+        XCTAssertTrue(model.focusAutoEnabled)
+        XCTAssertNil(model.snapshot(light).focusAutoEnabled)
+        XCTAssertFalse(model.activePresetModified)
+        var focus = CameraPreset(name: "Focus", values: ["brightness": 3], focusAutoEnabled: false)
+        focus.groups = [.focus]
+        model.applyPreset(focus)
+        await drain(queue)
+        XCTAssertFalse(model.focusAutoEnabled)
+        XCTAssertEqual(device.writes, [18])
+        XCTAssertTrue(model.snapshot(focus).values.isEmpty)
+        model.undoCameraChange()
+        await drain(queue)
+        XCTAssertTrue(model.focusAutoEnabled)
+    }
+
+    @MainActor
+    func testDefaultShortcutConflictAndPortableImport() async {
+        let suite = "Presets.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults), ioQueue: queue)
+        let device = TestCameraDevice()
+        await load(model, device: device)
+        var first = CameraPreset(name: "First", values: ["brightness": 13])
+        first.isDefault = true
+        first.shortcut = 2
+        model.savePreset(first, capture: false)
+        var second = CameraPreset(name: "Second", values: ["brightness": 23])
+        second.isDefault = true
+        second.shortcut = 2
+        model.savePreset(second, capture: false)
+        XCTAssertEqual(model.presets, [first])
+        second.shortcut = 3
+        model.savePreset(second, capture: false)
+        model.selectCamera(nil)
+        await load(model, device: device)
+        await drain(queue)
+        XCTAssertEqual(model.activePreset?.id, second.id)
+        XCTAssertEqual(device.writes.last, 23)
+        model.importPresets([first, second])
+        XCTAssertEqual(model.presets.count, 2)
+        first.name = "Other"
+        model.importPresets([first])
+        XCTAssertEqual(model.presets.count, 3)
+        XCTAssertEqual(model.presets.filter { $0.isDefault == true }.map(\.id), [second.id])
+        XCTAssertNil(model.presets.last?.shortcut)
+        XCTAssertNotEqual(model.presets.last?.id, first.id)
+        XCTAssertEqual(model.presets.first?.name, "First")
+    }
+
     @MainActor
     func testSwitchingToPreviewOnlyCameraClearsLoadingAndCancelsQueuedRestore() async {
         let suite = "CameraViewModelTests.\(UUID())"

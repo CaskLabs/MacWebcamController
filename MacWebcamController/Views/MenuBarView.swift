@@ -38,6 +38,7 @@ struct MenuBarView: View {
             HStack {
                 CameraPickerView()
                 Spacer()
+                if !viewModel.availableGroups.isEmpty { UndoCameraButton() }
                 if viewModel.hasSupportedControls {
                     CompactButton(help: "Reset all controls to defaults") {
                         viewModel.resetToDefaults()
@@ -103,7 +104,8 @@ struct MenuBarView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
             } else if viewModel.selectedCamera != nil {
-                if !viewModel.hasSupportedControls {
+                if !viewModel.presets.isEmpty { QuickPresets() }
+                if !viewModel.hasSupportedControls && viewModel.availableGroups.isEmpty {
                     Text("Image controls are unavailable for this camera.")
                         .font(.caption)
                         .foregroundStyle(.secondary)

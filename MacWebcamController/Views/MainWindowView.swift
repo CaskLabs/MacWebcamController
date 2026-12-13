@@ -17,6 +17,7 @@ struct MainWindowView: View {
                             .font(.headline)
                     } else {
                         CameraPickerView()
+                        if !viewModel.availableGroups.isEmpty { UndoCameraButton() }
                         if viewModel.hasSupportedControls {
                             Button("Reset All") {
                                 viewModel.resetToDefaults()
@@ -92,6 +93,7 @@ struct MainWindowView: View {
                                         }
                                     }
                                 }
+                                PresetsSection().id(viewModel.selectedCameraID)
                                 ControlSection(title: "Image", controls: [
                                     .brightness, .contrast, .saturation, .sharpness, .gamma
                                 ])
@@ -99,7 +101,6 @@ struct MainWindowView: View {
                                 FocusSection()
                                 WhiteBalanceSection()
                                 AntiFlickerSection()
-                                PresetsSection()
                             }
                             .padding()
                             .frame(width: settingsWidth(for: geometry.size.width))
@@ -341,120 +342,6 @@ private struct AntiFlickerSection: View {
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-// MARK: - Presets Section
-
-private struct PresetsSection: View {
-    @Environment(CameraViewModel.self) private var viewModel
-    @State private var newPresetName: String = ""
-    @State private var showingNameField: Bool = false
-
-    var body: some View {
-        CollapsibleSection(
-            title: "Presets",
-            trailing: {
-                Button {
-                    showingNameField.toggle()
-                    newPresetName = ""
-                } label: {
-                    Image(systemName: "plus")
-                        .imageScale(.small)
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-            },
-            content: {
-                if showingNameField {
-                    HStack {
-                        TextField("Preset name", text: $newPresetName)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { savePreset() }
-
-                        Button("Save") { savePreset() }
-                            .disabled(newPresetName.trimmingCharacters(in: .whitespaces).isEmpty)
-
-                        Button("Cancel") {
-                            showingNameField = false
-                            newPresetName = ""
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-
-                if viewModel.presets.isEmpty && !showingNameField {
-                    Text("No saved presets.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    PresetList(
-                        presets: viewModel.presets,
-                        onApply: { viewModel.applyPreset($0) },
-                        onUpdate: { viewModel.updatePreset($0) },
-                        onDelete: { viewModel.deletePreset($0) }
-                    )
-                }
-            }
-        )
-    }
-
-    private func savePreset() {
-        let name = newPresetName.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return }
-        viewModel.savePreset(name: name)
-        showingNameField = false
-        newPresetName = ""
-    }
-}
-
-// MARK: - Preset Row
-
-private struct PresetRow: View {
-    let name: String
-    let onApply: () -> Void
-    let onUpdate: () -> Void
-    let onDelete: () -> Void
-
-    var body: some View {
-        HStack {
-            Text(name)
-                .lineLimit(1)
-            Spacer()
-            Button("Apply", action: onApply)
-                .buttonStyle(.borderless)
-                .foregroundStyle(Color.accentColor)
-            Button("Update", action: onUpdate)
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-            Button("Delete", action: onDelete)
-                .buttonStyle(.borderless)
-                .foregroundStyle(.red)
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-// MARK: - Preset List
-
-private struct PresetList: View {
-    let presets: [CameraPreset]
-    let onApply: (CameraPreset) -> Void
-    let onUpdate: (CameraPreset) -> Void
-    let onDelete: (CameraPreset) -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(presets, id: \CameraPreset.id) { preset in
-                PresetRow(
-                    name: preset.name,
-                    onApply: { onApply(preset) },
-                    onUpdate: { onUpdate(preset) },
-                    onDelete: { onDelete(preset) }
-                )
             }
         }
     }

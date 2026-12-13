@@ -20,7 +20,7 @@ A lightweight macOS menu bar app for controlling the image settings exposed by U
 - 🖥️ **Menu bar mode** and 🪟 **Standalone window mode**
 - 🎥 **Live camera preview** in the full window and, optionally, directly in the menu bar popover
 - 🤖 **Auto exposure, auto white balance & auto focus toggles**
-- 💾 **Camera presets**
+- 💾 **Full and partial camera presets**, menu bar favorites, global shortcuts, one-step undo and optional file sync
 - 🔄 **Per-camera settings persistence**, including automatic restore after reconnecting or changing USB ports
 - 🔃 **Reset all controls to device defaults** — one-click button in the menu bar and full window
 - 🚀 **Launch at Login**
@@ -78,7 +78,23 @@ No additional configuration is needed — the app has the sandbox disabled to al
 - **Full controls** — click "Open Full Controls" (or right-click the icon) to open the main window with all UVC controls organised in collapsible sections
 - **Menu bar preview** — enable "Show Camera Preview in Menu Bar" in Settings to add a 16:9 live preview to the compact popover
 - **Settings** — click the gear icon in the popover footer, the main window, or the menu bar icon's right-click menu to open the settings page (appearance, menu bar preview, launch at login)
-- **Presets** — in the Presets section, click + to save the current settings as a named preset; apply, update, or delete presets at any time
+
+### Presets
+
+Click **+** in the main window to capture settings. Turn off **All supported controls** to choose individual groups. For example, save a focus preset and a white balance preset, then apply both. Exposure, gain and backlight compensation share one group. Each group includes its supported auto mode.
+
+- Click a preset name to apply it or choose it from the menu bar. Star favorites for one-click access. A checkmark identifies the last preset applied or captured. **Modified** means its included settings differ from the current app values.
+- Drag the handle to reorder presets. The row menu also offers Move Up, Move Down, Edit, Duplicate, Update from Camera and Delete. Editing the name, icon or color preserves the saved values. Changing the capture groups or choosing **Update from Camera** captures fresh values.
+- Choose one default per camera with **Apply when camera is selected**. Assign **⌃⌥⌘1–9** for global access while the app runs with that camera selected. A warning triangle indicates an unavailable shortcut.
+- The undo arrow restores the previous camera settings after applying a preset, resetting controls or making a manual adjustment. It keeps one step per selection and groups rapid changes to the same slider.
+
+### Sharing presets
+
+Use the Presets header menu to import or export a JSON library. Import merges presets, skips identical entries with the same ID and keeps a separate copy of conflicting entries. Shortcuts and default assignments stay local.
+
+To opt in to file sync, choose **Sync via iCloud Drive → Create Shared File** and save in iCloud Drive. On the other Mac choose **Merge & Link Existing File** for the corresponding camera. Any writable folder also works. The selected camera checks the file on selection, after edits and every 15 seconds. Remote edits update the library without applying settings immediately. If both copies changed since the last sync, export a backup, disconnect and merge the shared file again. **Disconnect Sync** keeps both copies.
+
+### Camera identity
 
 Settings are restored automatically when the camera is selected again with the same AVFoundation device ID. Across USB ports, automatic migration requires a matching USB serial number, vendor/product IDs, and video-control interface. Camera names alone never trigger migration. Existing destination values and presets are preserved. Cameras without a serial number keep separate settings for each AVFoundation device ID.
 
@@ -101,6 +117,7 @@ MacWebcamController/
 │   └── CameraInfo.swift           # Per-camera data model (name, IDs, UVCDevice)
 ├── ViewModel/
 │   ├── CameraViewModel.swift      # @Observable bridge between UVC hardware and SwiftUI
+│   ├── PresetActions.swift        # Capture, apply, undo and library management
 │   └── ControlState.swift         # Per-control state: current, min, max, default, resolution
 ├── Views/
 │   ├── MenuBarView.swift          # Compact popover with quick controls
@@ -108,8 +125,12 @@ MacWebcamController/
 │   ├── ControlSliderView.swift    # Reusable slider with immediate visual response
 │   ├── CameraPickerView.swift     # Camera selection dropdown
 │   ├── CameraPreviewView.swift    # Shared AVCaptureSession controller and preview view
+│   ├── PresetViews.swift          # Preset editor, library and menu bar favorites
+│   ├── PresetHotKeys.swift        # Global shortcuts for the selected camera
 │   └── SettingsView.swift         # Inline settings (appearance, launch at login)
 └── Persistence/
+    ├── CameraPreset.swift        # Preset groups and portable JSON format
+    ├── PresetSync.swift          # Optional shared file synchronization
     └── SettingsPersistence.swift  # UserDefaults persistence + preset JSON storage
 ```
 
@@ -162,7 +183,7 @@ Auto exposure, auto white balance and auto focus toggles are shown only when the
 ## Privacy and Security
 
 - Camera frames are only used for the local live view. The app does not record or transmit video.
-- Camera settings and presets are stored locally.
+- Camera settings and presets are stored locally by default. Export and optional sync write a preset file to the location you choose. This file contains names and settings and excludes camera IDs and video frames.
 - The app contains no analytics, accounts, network services, or external runtime dependencies.
 - The current build of this app are not signed, notarized or made for general distribution.
 
@@ -186,7 +207,8 @@ Auto exposure, auto white balance and auto focus toggles are shown only when the
 - [ ] Hide all unsupported controls consistently
 - [ ] Broader `CameraViewModel`, hardware-mockup, UI, and accessibility test coverage
 - [ ] Improved keyboard support for custom controls
-- [ ] iCloud Sync Settings (optional)
+- [x] Optional preset sync through a shared iCloud Drive file
+- [ ] Optional sync of general app settings
 
 ---
 
