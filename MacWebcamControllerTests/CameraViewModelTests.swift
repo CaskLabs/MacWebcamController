@@ -6,6 +6,82 @@ import Observation
 
 final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
     @MainActor
+    func testManualSyncPersistsAndWaitsForExplicitRefresh() async throws {
+        let suite = "Presets.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        let device = TestCameraDevice()
+        await load(model, device: device)
+        try PresetFile.encode([]).write(to: url)
+        let sync = model.presetSync
+        sync.connect(to: url, contents: [], automatic: false)
+        defer { sync.disconnect() }
+        model.savePreset(CameraPreset(name: "Manual", values: [:]), capture: true)
+        XCTAssertFalse(sync.isSyncing)
+        await load(model, device: device)
+        sync.refreshIfAutomatic()
+        XCTAssertFalse(sync.isAutomatic)
+        XCTAssertFalse(sync.isSyncing)
+        XCTAssertNil(sync.link?.lastChecked)
+        XCTAssertEqual(try PresetFile.read(url), [])
+        sync.refresh()
+        try await waitForSync(sync)
+        XCTAssertNotNil(sync.link?.lastChecked)
+        XCTAssertEqual(try PresetFile.read(url), model.presets.map(\.portable))
+        sync.setAutomatic(true)
+        try await waitForSync(sync)
+        XCTAssertTrue(sync.isAutomatic)
+        sync.setAutomatic(false)
+        XCTAssertEqual(model.persistence.loadLink(cameraID: "camera")?.automatic, false)
+    }
+
+    @MainActor
+    func testAutomaticSyncPushesEditsAndObservesCoordinatedFileChanges() async throws {
+        let suite = "Presets.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        await load(model, device: TestCameraDevice())
+        try PresetFile.encode([]).write(to: url)
+        let sync = model.presetSync
+        sync.connect(to: url, contents: [])
+        defer { sync.disconnect() }
+        try await waitForSync(sync)
+        model.savePreset(CameraPreset(name: "Local", values: [:]), capture: true)
+        try await waitForSync(sync)
+        let local = try PresetFile.read(url)
+        XCTAssertEqual(local.first?.name, "Local")
+        let updated = expectation(description: "Presenter noticed shared file changes")
+        withObservationTracking {
+            _ = model.presets
+        } onChange: {
+            updated.fulfill()
+        }
+        let remote = [CameraPreset(name: "Remote", values: ["brightness": 13])]
+        _ = try await Task.detached {
+            try PresetLink(url: url, baseline: local).reconcile(remote)
+        }.value
+        await fulfillment(of: [updated], timeout: 4)
+        XCTAssertEqual(model.presets, remote)
+        XCTAssertNil(sync.error)
+    }
+
+    @MainActor
+    private func waitForSync(_ sync: PresetSync) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while sync.isSyncing && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(sync.isSyncing)
+        XCTAssertNil(sync.error)
+    }
+
+    @MainActor
     func testHotKeyDispatchAppliesBoundPreset() async throws {
         let suite = "Presets.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -90,6 +166,8 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
             UndoCameraButton()
         }.environment(model).frame(width: 320))
         XCTAssertGreaterThan(panel.fittingSize.height, 60)
+        let settings = NSHostingView(rootView: SettingsView().environment(model).frame(width: 420, height: 500))
+        XCTAssertGreaterThan(settings.fittingSize.height, 300)
         let editor = NSHostingView(rootView: PresetEditor(draft: preset).environment(model))
         XCTAssertGreaterThan(editor.fittingSize.height, 300)
     }

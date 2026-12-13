@@ -6,7 +6,7 @@ import Observation
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let cameraManager = CameraManager(autoStart: false)
-    private let viewModel = CameraViewModel()
+    let viewModel = CameraViewModel()
     private let hotKeys = PresetHotKeys()
     private let previewController = CameraPreviewController()
     private var statusItem: NSStatusItem?
@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) { hotKeys.stop() }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        viewModel.presetSync.refreshIfAutomatic()
         cameraManager.checkPermissionState()
     }
 
@@ -83,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if popover.isShown {
             popover.performClose(nil)
         } else {
+            viewModel.presetSync.refreshIfAutomatic()
             ensurePopoverContent()
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         }
@@ -165,7 +167,7 @@ struct MacWebcamControllerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        Settings { SettingsView().frame(width: 420, height: 260) }
+        Settings { SettingsView().environment(appDelegate.viewModel).frame(width: 440, height: 540) }
             .commands {
                 CommandGroup(replacing: .appSettings) {
                     Button("Settings…") { appDelegate.openSettings() }

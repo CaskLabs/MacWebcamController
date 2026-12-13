@@ -92,7 +92,12 @@ Click **+** in the main window to capture settings. Turn off **All supported con
 
 Use the Presets header menu to import or export a JSON library. Import merges presets, skips identical entries with the same ID and keeps a separate copy of conflicting entries. Shortcuts and default assignments stay local.
 
-To opt in to file sync, choose **Sync via iCloud Drive → Create Shared File** and save in iCloud Drive. On the other Mac choose **Merge & Link Existing File** for the corresponding camera. Any writable folder also works. The selected camera checks the file on selection, after edits and every 15 seconds. Remote edits update the library without applying settings immediately. If both copies changed since the last sync, export a backup, disconnect and merge the shared file again. **Disconnect Sync** keeps both copies.
+Open **Settings → Preset Sync** for the selected camera. Choose **Create Shared File** on one Mac and save in iCloud Drive. On the other Mac choose **Merge & Link Existing File** for the corresponding camera. Any writable folder also works. Linking merges both libraries locally. The sync mode is saved per camera.
+
+- **Automatic** (default after linking) checks the file on camera selection, app activation, opening the menu bar popover, preset edits and macOS file change notifications. There is no polling interval.
+- **Manual** checks only when you click **Sync Now**. This button also works in automatic mode.
+
+**Last file check** shows the last successful local check. iCloud Drive handles delivery to other devices independently. Remote edits update the library without applying settings immediately. If both copies changed since the last sync, export a backup, disconnect and merge the shared file again. **Disconnect** keeps both copies.
 
 ### Camera identity
 

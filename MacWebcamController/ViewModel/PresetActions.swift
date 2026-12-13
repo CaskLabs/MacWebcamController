@@ -124,6 +124,6 @@ extension CameraViewModel {
         presets = library
         if activePreset == nil { activePresetID = nil }
         persistence.savePresets(library, cameraID: id)
-        if !fromSync { presetSync.refresh() }
+        if !fromSync { presetSync.refreshIfAutomatic() }
     }
 }

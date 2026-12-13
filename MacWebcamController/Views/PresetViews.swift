@@ -92,30 +92,19 @@ struct PresetsSection: View {
                 .buttonStyle(.plain)
                 Spacer()
                 Menu {
-                    Button("Import JSON…") { openFile(sync: false) }
-                    Button("Export JSON…") { saveFile(sync: false) }.disabled(model.presets.isEmpty)
-                    Divider()
-                    if let link = model.presetSync.link {
-                        Text(link.url.lastPathComponent)
-                        Button("Sync Now") { model.presetSync.refresh() }
-                        Button("Disconnect Sync") { model.presetSync.disconnect() }
-                    } else {
-                        Menu("Sync via iCloud Drive…") {
-                            Button("Create Shared File…") { saveFile(sync: true) }
-                            Button("Merge & Link Existing File…") { openFile(sync: true) }
-                        }
-                    }
-                } label: { Image(systemName: model.presetSync.link == nil ? "ellipsis.circle" : "icloud") }
+                    PresetFileButtons(fileError: $fileError)
+                } label: { Image(systemName: "ellipsis.circle") }
                 .fixedSize()
-                .accessibilityLabel("Preset files and sync")
+                .accessibilityLabel("Import or export presets")
                 Button("New Preset", systemImage: "plus") {
                     draft = CameraPreset(name: "", values: [:])
                 }
                 .labelStyle(.iconOnly)
                 .disabled(model.availableGroups.isEmpty)
             }
-            if let error = model.presetSync.error {
-                Text(error).font(.caption).foregroundStyle(.red)
+            if model.presetSync.error != nil {
+                Button("Preset sync needs attention. Open Settings…") { model.showingSettings = true }
+                    .font(.caption).buttonStyle(.link)
             }
             if expanded {
                 if model.presets.isEmpty {
@@ -203,7 +192,25 @@ struct PresetsSection: View {
         model.storePresets(items)
     }
 
-    private func openFile(sync: Bool) {
+}
+
+struct PresetFileButtons: View {
+    @Environment(CameraViewModel.self) private var model
+    @Binding var fileError: String?
+    var sync = false
+    var automatic = true
+
+    var body: some View {
+        if sync {
+            Button("Create Shared File…") { saveFile() }
+            Button("Merge & Link Existing File…") { openFile() }
+        } else {
+            Button("Import JSON…") { openFile() }
+            Button("Export JSON…") { saveFile() }.disabled(model.presets.isEmpty)
+        }
+    }
+
+    private func openFile() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.message = sync ? "Choose a shared preset file in iCloud Drive. Both libraries will be merged and kept in sync." : "Import presets into the current camera."
@@ -211,12 +218,12 @@ struct PresetsSection: View {
         guard panel.runModal() == .OK, let url = panel.url, cameraID == model.selectedCameraID else { return }
         do {
             let items = try PresetFile.read(url)
-            if sync { model.presetSync.connect(to: url, contents: items) }
+            if sync { model.presetSync.connect(to: url, contents: items, automatic: automatic) }
             else { model.importPresets(items) }
         } catch { fileError = error.localizedDescription }
     }
 
-    private func saveFile(sync: Bool) {
+    private func saveFile() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "Camera Presets.json"
@@ -224,9 +231,13 @@ struct PresetsSection: View {
         let cameraID = model.selectedCameraID
         guard panel.runModal() == .OK, let url = panel.url, cameraID == model.selectedCameraID else { return }
         do {
+            guard url.standardizedFileURL != model.presetSync.link?.url.standardizedFileURL else {
+                fileError = "Choose a separate backup file or use Sync Now in Settings."
+                return
+            }
             let items = model.presets.map(\.portable)
             try PresetFile.encode(items).write(to: url, options: .atomic)
-            if sync { model.presetSync.connect(to: url, contents: items) }
+            if sync { model.presetSync.connect(to: url, contents: items, automatic: automatic) }
         } catch { fileError = error.localizedDescription }
     }
 }
