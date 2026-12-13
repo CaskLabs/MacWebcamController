@@ -235,6 +235,30 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(brightnessHits.value, 1)
         XCTAssertEqual(otherHits.value, 0)
     }
+
+    @MainActor
+    func testRecordsAndClearsFailedControlRequestsForDiagnostics() async {
+        let suite = "CameraViewModelTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        persistence.save(value: 18, for: .brightness, cameraID: "camera")
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: persistence, ioQueue: queue)
+        let device = TestCameraDevice(writeBehavior: .fail)
+
+        await load(model, device: device)
+        await drain(queue)
+        await Task.yield()
+
+        let failures = model.failedRequests(for: "camera")
+        XCTAssertFalse(failures.isEmpty)
+        XCTAssertEqual(failures.first?.source, .runtimeRestore)
+        XCTAssertEqual(failures.first?.controlKey, UVCControl.brightness.rawValue)
+
+        model.clearFailedControlRequests(for: "camera")
+        XCTAssertTrue(model.failedRequests(for: "camera").isEmpty)
+    }
 }
 
 /// Immutable configuration, with hardware value and write history protected by a lock.

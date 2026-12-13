@@ -5,6 +5,7 @@ struct MenuBarView: View {
     @Environment(CameraManager.self) private var cameraManager
     @Environment(CameraViewModel.self) private var viewModel
     var openFullControls: () -> Void
+    var openDiagnostics: () -> Void = {}
     var openSettings: () -> Void
     @AppStorage("showPreviewInMenuBar") private var showPreviewInMenuBar = false
     @State private var isMenuPreviewActive = false
@@ -153,7 +154,13 @@ struct MenuBarView: View {
 
                 Spacer()
 
-                CompactButton(help: "Settings", horizontalPadding: 16) {
+                CompactButton(help: "Camera Diagnostics", horizontalPadding: 12) {
+                    openDiagnostics()
+                } label: {
+                    Image(systemName: "stethoscope")
+                }
+
+                CompactButton(help: "Settings", horizontalPadding: 12) {
                     openSettings()
                 } label: {
                     Image(systemName: "gear")

@@ -3,6 +3,7 @@ import SwiftUI
 struct MainWindowView: View {
     @Environment(CameraManager.self) private var cameraManager
     @Environment(CameraViewModel.self) private var viewModel
+    var openDiagnostics: () -> Void = {}
 
     private let defaultPreviewHeight: CGFloat = 240
     private let minimumSettingsWidth: CGFloat = 900
@@ -26,10 +27,18 @@ struct MainWindowView: View {
                     }
                     Spacer()
                     Button {
+                        openDiagnostics()
+                    } label: {
+                        Image(systemName: "stethoscope")
+                    }
+                    .help("Camera Diagnostics & Compatibility")
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                    Button {
                         withAnimation { viewModel.showingSettings.toggle() }
                     } label: {
                         Image(systemName: viewModel.showingSettings ? "camera" : "gear")
                     }
+                    .help(viewModel.showingSettings ? "Camera Controls" : "Settings")
                     .keyboardShortcut(",", modifiers: .command)
                 }
                 .padding()
@@ -46,7 +55,7 @@ struct MainWindowView: View {
                 }
 
                 if viewModel.showingSettings {
-                    SettingsView()
+                    SettingsView(openDiagnostics: openDiagnostics)
                         .frame(width: settingsWidth(for: geometry.size.width))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if cameraManager.authorizationStatus == .denied || cameraManager.authorizationStatus == .restricted {
@@ -86,9 +95,14 @@ struct MainWindowView: View {
                                     !viewModel.focusAutoSupported {
                                     Text("Image controls are unavailable for this camera.")
                                         .foregroundStyle(.secondary)
-                                    if viewModel.selectedCamera?.uvcDevice != nil {
-                                        Button("Retry Loading Controls") {
-                                            viewModel.reloadControls()
+                                    HStack(spacing: 8) {
+                                        if viewModel.selectedCamera?.uvcDevice != nil {
+                                            Button("Retry Loading Controls") {
+                                                viewModel.reloadControls()
+                                            }
+                                        }
+                                        Button("Open Camera Diagnostics") {
+                                            openDiagnostics()
                                         }
                                     }
                                 }

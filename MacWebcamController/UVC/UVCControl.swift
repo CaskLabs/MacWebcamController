@@ -1,9 +1,61 @@
 import Foundation
 
 /// Unit type for a UVC control — either Processing Unit or Camera Terminal.
-enum UVCUnitType {
-    case processingUnit
-    case cameraTerminal
+enum UVCUnitType: String, Sendable, Equatable, Codable {
+    case processingUnit = "Processing Unit"
+    case cameraTerminal = "Camera Terminal"
+
+    var shortName: String {
+        switch self {
+        case .processingUnit: "PU"
+        case .cameraTerminal: "CT"
+        }
+    }
+}
+
+/// Automatic mode UVC controls exposed alongside manual sliders.
+enum UVCAutoControl: String, CaseIterable, Identifiable, Sendable {
+    case autoExposure
+    case autoWhiteBalance
+    case autoFocus
+
+    var id: String { rawValue }
+
+    var selector: UInt8 {
+        switch self {
+        case .autoExposure:     0x02  // CT_AE_MODE_CONTROL
+        case .autoWhiteBalance: 0x0B  // PU_WHITE_BALANCE_TEMPERATURE_AUTO_CONTROL
+        case .autoFocus:        0x08  // CT_FOCUS_AUTO_CONTROL
+        }
+    }
+
+    var selectorHex: String {
+        String(format: "0x%02X", selector)
+    }
+
+    var unitType: UVCUnitType {
+        switch self {
+        case .autoExposure, .autoFocus: .cameraTerminal
+        case .autoWhiteBalance:         .processingUnit
+        }
+    }
+
+    /// Bit index in the corresponding `bmControls` descriptor bitmask.
+    var descriptorBitPosition: Int {
+        switch self {
+        case .autoExposure:     1   // CT D1
+        case .autoWhiteBalance: 12  // PU D12
+        case .autoFocus:        17  // CT D17
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .autoExposure:     "Auto Exposure Mode"
+        case .autoWhiteBalance: "Auto White Balance"
+        case .autoFocus:        "Auto Focus"
+        }
+    }
 }
 
 /// All supported UVC controls with their selector codes and metadata.
@@ -64,6 +116,33 @@ enum UVCControl: String, CaseIterable, Identifiable, Sendable {
         case .brightness: true
         default: false
         }
+    }
+
+    /// Hex-formatted UVC selector code (e.g. `0x02`).
+    var selectorHex: String {
+        String(format: "0x%02X", selector)
+    }
+
+    /// Bit position in the PU or CT `bmControls` bitmask (UVC 1.5 Table 4-11 & Table 4-9).
+    var descriptorBitPosition: Int {
+        switch self {
+        case .brightness:              0   // PU D0
+        case .contrast:                1   // PU D1
+        case .saturation:              3   // PU D3
+        case .sharpness:               4   // PU D4
+        case .gamma:                   5   // PU D5
+        case .whiteBalanceTemperature: 6   // PU D6
+        case .backlightCompensation:   8   // PU D8
+        case .gain:                    9   // PU D9
+        case .powerlineFrequency:      10  // PU D10
+        case .exposureAbsolute:        3   // CT D3
+        case .focusAbsolute:           5   // CT D5
+        }
+    }
+
+    /// Human-readable representation of data length and signedness (e.g. `"2B signed"`).
+    var dataFormatDescription: String {
+        "\(dataLength)B \(isSigned ? "signed" : "unsigned")"
     }
 
     /// Human-readable display name.

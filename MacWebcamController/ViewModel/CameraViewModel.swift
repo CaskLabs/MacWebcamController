@@ -31,10 +31,14 @@ final class CameraViewModel {
     // Presets
     var presets: [CameraPreset] = []
 
+    // Diagnostics: runtime failed UVC requests
+    private(set) var failedControlRequests: [FailedControlRequest] = []
+
     @ObservationIgnored private let controlBoxes: [UVCControl: ControlStateBox]
     @ObservationIgnored private let ioQueue: DispatchQueue
     @ObservationIgnored private let capabilityCache = DeviceCapabilityCache()
     @ObservationIgnored private let writeCoalescer = WriteCoalescer()
+    @ObservationIgnored private let failureLog = ControlFailureLog()
 
     @ObservationIgnored private var loadRequest: CameraLoadRequest?
     @ObservationIgnored private let persistence: SettingsPersistence
@@ -56,6 +60,35 @@ final class CameraViewModel {
 
     func controlBox(for control: UVCControl) -> ControlStateBox {
         controlBoxes[control] ?? ControlStateBox()
+    }
+
+    func failedRequests(for cameraID: String) -> [FailedControlRequest] {
+        failedControlRequests.filter { $0.cameraID == cameraID }
+    }
+
+    func clearFailedControlRequests(for cameraID: String? = nil) {
+        failedControlRequests = failureLog.clear(for: cameraID)
+    }
+
+    /// Dispatches diagnostic hardware work on the same serial UVC I/O queue as regular controls.
+    func runOnIOQueue(_ work: @escaping @Sendable () -> Void) {
+        ioQueue.async(execute: work)
+    }
+
+    nonisolated private func recordFailure(_ entry: FailedControlRequest) {
+        let updated = failureLog.record(entry)
+        Task { @MainActor [weak self] in
+            self?.failedControlRequests = updated
+        }
+    }
+
+    nonisolated private func storeFailures(_ entries: [FailedControlRequest]) -> [FailedControlRequest]? {
+        guard !entries.isEmpty else { return nil }
+        var latest: [FailedControlRequest] = []
+        for entry in entries {
+            latest = failureLog.record(entry)
+        }
+        return latest
     }
 
     // MARK: - Camera Selection
@@ -178,18 +211,68 @@ final class CameraViewModel {
         // Probe directly as well: some cameras omit valid descriptor capability bits.
         // Skip probing a unit that doesn't exist (unitID == 0) or unadvertised controls
         // already known to be unsupported on this device.
+        var loadFailures: [FailedControlRequest] = []
+
         let shouldProbeAE = device.cameraTerminalID != 0 && (device.isAutoExposureSupported || cached?.unadvertisedAESupported != false)
-        let aeMode: Int? = shouldProbeAE ? (try? device.getAutoExposureMode()) : nil
+        var aeMode: Int?
+        if shouldProbeAE {
+            do {
+                aeMode = try device.getAutoExposureMode()
+            } catch {
+                if device.isAutoExposureSupported {
+                    loadFailures.append(FailedControlRequest(
+                        cameraID: cameraID,
+                        controlName: UVCAutoControl.autoExposure.displayName,
+                        controlKey: UVCAutoControl.autoExposure.rawValue,
+                        requestCode: FailedControlRequest.requestCode(from: error, defaultCode: "GET_CUR"),
+                        source: .runtimeLoad,
+                        errorDescription: error.localizedDescription
+                    ))
+                }
+            }
+        }
         let aeSupported = device.isAutoExposureSupported || aeMode != nil
         let aeEnabled = aeMode.map { $0 != 1 } ?? aeSupported
 
         let shouldProbeWB = device.processingUnitID != 0 && (device.isWhiteBalanceAutoSupported || cached?.unadvertisedWBSupported != false)
-        let wbMode: Bool? = shouldProbeWB ? (try? device.getWhiteBalanceAuto()) : nil
+        var wbMode: Bool?
+        if shouldProbeWB {
+            do {
+                wbMode = try device.getWhiteBalanceAuto()
+            } catch {
+                if device.isWhiteBalanceAutoSupported {
+                    loadFailures.append(FailedControlRequest(
+                        cameraID: cameraID,
+                        controlName: UVCAutoControl.autoWhiteBalance.displayName,
+                        controlKey: UVCAutoControl.autoWhiteBalance.rawValue,
+                        requestCode: FailedControlRequest.requestCode(from: error, defaultCode: "GET_CUR"),
+                        source: .runtimeLoad,
+                        errorDescription: error.localizedDescription
+                    ))
+                }
+            }
+        }
         let wbAutoSupported = device.isWhiteBalanceAutoSupported || wbMode != nil
         let wbAutoEnabled = wbMode ?? wbAutoSupported
 
         let shouldProbeFocus = device.cameraTerminalID != 0 && (device.isFocusAutoSupported || cached?.unadvertisedFocusSupported != false)
-        let focusMode: Bool? = shouldProbeFocus ? (try? device.getFocusAuto()) : nil
+        var focusMode: Bool?
+        if shouldProbeFocus {
+            do {
+                focusMode = try device.getFocusAuto()
+            } catch {
+                if device.isFocusAutoSupported {
+                    loadFailures.append(FailedControlRequest(
+                        cameraID: cameraID,
+                        controlName: UVCAutoControl.autoFocus.displayName,
+                        controlKey: UVCAutoControl.autoFocus.rawValue,
+                        requestCode: FailedControlRequest.requestCode(from: error, defaultCode: "GET_CUR"),
+                        source: .runtimeLoad,
+                        errorDescription: error.localizedDescription
+                    ))
+                }
+            }
+        }
         let focusAutoSupported = device.isFocusAutoSupported || focusMode != nil
         let focusAutoEnabled = focusMode ?? focusAutoSupported
 
@@ -241,6 +324,15 @@ final class CameraViewModel {
                             } catch {
                                 state.currentValue = (try? device.getValue(for: control)) ?? hardwareCurrent
                                 state.error = "Could not restore saved value: \(error.localizedDescription)"
+                                loadFailures.append(FailedControlRequest(
+                                    cameraID: cameraID,
+                                    controlName: control.displayName,
+                                    controlKey: control.rawValue,
+                                    requestCode: FailedControlRequest.requestCode(from: error, defaultCode: "SET_CUR"),
+                                    source: .runtimeRestore,
+                                    attemptedValue: target,
+                                    errorDescription: error.localizedDescription
+                                ))
                             }
                         }
                     } else {
@@ -251,6 +343,14 @@ final class CameraViewModel {
                 #if DEBUG
                 print("[UVC] \(control.rawValue) probe failed: \(error)")
                 #endif
+                loadFailures.append(FailedControlRequest(
+                    cameraID: cameraID,
+                    controlName: control.displayName,
+                    controlKey: control.rawValue,
+                    requestCode: FailedControlRequest.requestCode(from: error, defaultCode: "GET_CUR"),
+                    source: .runtimeLoad,
+                    errorDescription: error.localizedDescription
+                ))
                 state.isSupported = false
                 if workingRanges.removeValue(forKey: control) != nil {
                     rangesChanged = true
@@ -275,6 +375,8 @@ final class CameraViewModel {
             return
         }
 
+        let updatedFailures = request.isCancelled ? nil : storeFailures(loadFailures)
+
         if anySupported {
             let entry = DeviceCapabilityCache.Entry(
                 ranges: workingRanges,
@@ -292,6 +394,9 @@ final class CameraViewModel {
         let loadedControls = updated
         Task { @MainActor [weak self] in
             guard let self, !request.isCancelled, self.loadRequest === request else { return }
+            if let updatedFailures {
+                self.failedControlRequests = updatedFailures
+            }
             self.applyLoadedControls(loadedControls)
             self.autoExposureSupported = aeSupported
             self.autoExposureEnabled = aeEnabled
@@ -379,6 +484,7 @@ final class CameraViewModel {
                 let errorMessage = autoLocked
                     ? "Disable auto mode first to adjust manually."
                     : "Set failed: \(error.localizedDescription)"
+                let requestCode = FailedControlRequest.requestCode(from: error, defaultCode: "SET_CUR")
                 if let actualValue = try? device.getValue(for: control) {
                     if actualValue == value && !autoLocked {
                         // Camera applied the value despite the USB error (firmware quirk) — treat as success.
@@ -390,6 +496,15 @@ final class CameraViewModel {
                             self.updateSingleControl(control, value: actualValue, error: .some(nil))
                         }
                     } else {
+                        self?.recordFailure(FailedControlRequest(
+                            cameraID: cameraID,
+                            controlName: control.displayName,
+                            controlKey: control.rawValue,
+                            requestCode: requestCode,
+                            source: .runtimeWrite,
+                            attemptedValue: value,
+                            errorDescription: errorMessage
+                        ))
                         Task { @MainActor [weak self] in
                             guard let self, request?.isCancelled == false,
                                   coalescer.isLatest(generation, for: control),
@@ -398,6 +513,15 @@ final class CameraViewModel {
                         }
                     }
                 } else {
+                    self?.recordFailure(FailedControlRequest(
+                        cameraID: cameraID,
+                        controlName: control.displayName,
+                        controlKey: control.rawValue,
+                        requestCode: requestCode,
+                        source: .runtimeWrite,
+                        attemptedValue: value,
+                        errorDescription: errorMessage
+                    ))
                     Task { @MainActor [weak self] in
                         guard let self, request?.isCancelled == false,
                               coalescer.isLatest(generation, for: control),
@@ -429,6 +553,15 @@ final class CameraViewModel {
                 #if DEBUG
                 print("[UVC] setAutoExposure failed: \(error)")
                 #endif
+                self?.recordFailure(FailedControlRequest(
+                    cameraID: cameraID,
+                    controlName: UVCAutoControl.autoExposure.displayName,
+                    controlKey: UVCAutoControl.autoExposure.rawValue,
+                    requestCode: FailedControlRequest.requestCode(from: error, defaultCode: "SET_CUR"),
+                    source: .runtimeAutoMode,
+                    attemptedValue: enabled ? 2 : 1,
+                    errorDescription: error.localizedDescription
+                ))
                 Task { @MainActor [weak self] in
                     guard let self, request?.isCancelled == false, self.selectedCamera?.id == cameraID else { return }
                     self.autoExposureEnabled = !enabled
@@ -457,6 +590,15 @@ final class CameraViewModel {
                 #if DEBUG
                 print("[UVC] setWhiteBalanceAuto failed: \(error)")
                 #endif
+                self?.recordFailure(FailedControlRequest(
+                    cameraID: cameraID,
+                    controlName: UVCAutoControl.autoWhiteBalance.displayName,
+                    controlKey: UVCAutoControl.autoWhiteBalance.rawValue,
+                    requestCode: FailedControlRequest.requestCode(from: error, defaultCode: "SET_CUR"),
+                    source: .runtimeAutoMode,
+                    attemptedValue: enabled ? 1 : 0,
+                    errorDescription: error.localizedDescription
+                ))
                 Task { @MainActor [weak self] in
                     guard let self, request?.isCancelled == false, self.selectedCamera?.id == cameraID else { return }
                     self.whiteBalanceAutoEnabled = !enabled
@@ -485,6 +627,15 @@ final class CameraViewModel {
                 #if DEBUG
                 print("[UVC] setFocusAuto failed: \(error)")
                 #endif
+                self?.recordFailure(FailedControlRequest(
+                    cameraID: cameraID,
+                    controlName: UVCAutoControl.autoFocus.displayName,
+                    controlKey: UVCAutoControl.autoFocus.rawValue,
+                    requestCode: FailedControlRequest.requestCode(from: error, defaultCode: "SET_CUR"),
+                    source: .runtimeAutoMode,
+                    attemptedValue: enabled ? 1 : 0,
+                    errorDescription: error.localizedDescription
+                ))
                 Task { @MainActor [weak self] in
                     guard let self, request?.isCancelled == false, self.selectedCamera?.id == cameraID else { return }
                     self.focusAutoEnabled = !enabled

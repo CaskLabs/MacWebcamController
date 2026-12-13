@@ -8,9 +8,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let cameraManager = CameraManager(autoStart: false)
     private let viewModel = CameraViewModel()
     private let previewController = CameraPreviewController()
+    private let diagnosticsViewModel = CameraDiagnosticsViewModel()
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private var mainWindow: NSWindow?
+    private var diagnosticsWindow: NSWindow?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let raw = UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
@@ -40,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController = NSHostingController(rootView:
             MenuBarView(
                 openFullControls: { [weak self] in self?.showMainWindow(settings: false) },
+                openDiagnostics: { [weak self] in self?.showDiagnosticsWindow() },
                 openSettings: { [weak self] in self?.showMainWindow(settings: true) }
             )
             .environment(cameraManager)
@@ -68,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let menu = NSMenu()
             let controls = menu.addItem(withTitle: "Open Full Controls", action: #selector(openFullControls), keyEquivalent: "o")
             controls.target = self
+            let diagnostics = menu.addItem(withTitle: "Camera Diagnostics…", action: #selector(openDiagnostics), keyEquivalent: "d")
+            diagnostics.target = self
             let settings = menu.addItem(withTitle: "Settings", action: #selector(openSettings), keyEquivalent: ",")
             settings.target = self
             menu.addItem(.separator())
@@ -82,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openFullControls() { showMainWindow(settings: false) }
+    @objc fileprivate func openDiagnostics() { showDiagnosticsWindow() }
     @objc fileprivate func openSettings() { showMainWindow(settings: true) }
 
     private func showMainWindow(settings: Bool) {
@@ -96,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.isReleasedWhenClosed = false
             window.contentMinSize = NSSize(width: 400, height: 500)
             window.contentViewController = NSHostingController(rootView:
-                MainWindowView()
+                MainWindowView(openDiagnostics: { [weak self] in self?.showDiagnosticsWindow() })
                     .environment(cameraManager)
                     .environment(viewModel)
                     .environment(previewController)
@@ -110,9 +116,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private func showDiagnosticsWindow() {
+        popover.performClose(nil)
+        cameraManager.checkPermissionState()
+        if diagnosticsWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 700),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = "Camera Diagnostics & Compatibility"
+            window.isReleasedWhenClosed = false
+            window.contentMinSize = NSSize(width: 720, height: 520)
+            window.contentViewController = NSHostingController(rootView:
+                DiagnosticsView()
+                    .environment(cameraManager)
+                    .environment(viewModel)
+                    .environment(diagnosticsViewModel)
+            )
+            window.center()
+            diagnosticsWindow = window
+        }
+        diagnosticsViewModel.refresh(
+            cameraManager: cameraManager,
+            cameraViewModel: viewModel,
+            preferredCameraID: viewModel.selectedCameraID
+        )
+        NSApp.setActivationPolicy(.regular)
+        diagnosticsWindow?.deminiaturize(nil)
+        diagnosticsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     @objc private func windowClosed(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
-        NSApp.setActivationPolicy(.accessory)
+        guard let window = notification.object as? NSWindow,
+              window === mainWindow || window === diagnosticsWindow else { return }
+        let otherWindow = (window === mainWindow) ? diagnosticsWindow : mainWindow
+        if otherWindow?.isVisible != true {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     private func handleCameraListChange(_ cameras: [CameraInfo]) {
@@ -158,11 +198,16 @@ struct MacWebcamControllerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        Settings { SettingsView().frame(width: 420, height: 260) }
+        Settings {
+            SettingsView(openDiagnostics: { appDelegate.openDiagnostics() })
+                .frame(width: 420, height: 320)
+        }
             .commands {
                 CommandGroup(replacing: .appSettings) {
                     Button("Settings…") { appDelegate.openSettings() }
                         .keyboardShortcut(",", modifiers: .command)
+                    Button("Camera Diagnostics…") { appDelegate.openDiagnostics() }
+                        .keyboardShortcut("d", modifiers: [.command, .shift])
                 }
             }
     }

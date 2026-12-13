@@ -3,14 +3,23 @@ import IOKit
 import IOKit.usb
 
 /// Result of parsing UVC class-specific descriptors from a USB device.
-struct UVCDescriptorInfo: Sendable {
+struct UVCDescriptorInfo: Sendable, Equatable {
     var processingUnitID: UInt8 = 0
     var cameraTerminalID: UInt8 = 0
     var vcInterfaceNumber: UInt8 = 0
+    /// UVC specification version from the VC_HEADER descriptor (BCD, e.g. `0x0150` for UVC 1.5).
+    var bcdUVC: UInt16 = 0
     /// Bitmask of supported processing unit controls from bmControls field.
     var puControlsBitmask: UInt32 = 0
     /// Bitmask of supported camera terminal controls from bmControls field.
     var ctControlsBitmask: UInt32 = 0
+    /// Whether raw configuration descriptor bytes were available for parsing.
+    var hasConfigurationDescriptor: Bool = false
+
+    /// Human-readable UVC version string (e.g. `"1.1"`, `"1.5"`), or nil if unavailable.
+    var uvcVersionString: String? {
+        UVCBCDFormatter.format(bcdUVC, trimTrailingMinorZero: true)
+    }
 }
 
 /// Parses UVC class-specific Video Control descriptors from the USB
@@ -27,6 +36,7 @@ enum UVCDescriptorParser {
     ///   avoiding cross-contamination between functions.
     static func parse(configurationDescriptor data: Data, targetVCInterface: UInt8? = nil) -> UVCDescriptorInfo {
         var info = UVCDescriptorInfo()
+        info.hasConfigurationDescriptor = !data.isEmpty
 
         data.withUnsafeBytes { rawBuffer in
             guard let base = rawBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
@@ -99,6 +109,8 @@ enum UVCDescriptorParser {
         info: inout UVCDescriptorInfo
     ) {
         switch subtype {
+        case VC_HEADER:
+            parseHeader(bytes: bytes, offset: offset, length: length, info: &info)
         case VC_INPUT_TERMINAL:
             parseInputTerminal(bytes: bytes, offset: offset, length: length, info: &info)
         case VC_PROCESSING_UNIT:
@@ -106,6 +118,18 @@ enum UVCDescriptorParser {
         default:
             break
         }
+    }
+
+    /// Parses a VC_HEADER descriptor (UVC 1.5, Table 4-4).
+    ///   [0] bLength
+    ///   [1] bDescriptorType (0x24)
+    ///   [2] bDescriptorSubtype (0x01)
+    ///   [3-4] bcdUVC (little-endian BCD)
+    private static func parseHeader(
+        bytes: UnsafePointer<UInt8>, offset: Int, length: Int, info: inout UVCDescriptorInfo
+    ) {
+        guard length >= 5 else { return }
+        info.bcdUVC = UInt16(bytes[offset + 3]) | (UInt16(bytes[offset + 4]) << 8)
     }
 
     /// Parses a VC_INPUT_TERMINAL descriptor.

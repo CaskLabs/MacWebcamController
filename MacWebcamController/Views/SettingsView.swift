@@ -20,6 +20,7 @@ enum AppearanceMode: String, CaseIterable {
 // MARK: - Settings View
 
 struct SettingsView: View {
+    var openDiagnostics: (() -> Void)? = nil
     @AppStorage("appearanceMode") private var appearanceRaw: String = AppearanceMode.system.rawValue
     @AppStorage("showPreviewInMenuBar") private var showPreviewInMenuBar = false
     @State private var launchAtLogin: Bool = false
@@ -56,6 +57,21 @@ struct SettingsView: View {
                     .onChange(of: launchAtLogin) { _, enabled in
                         setLaunchAtLogin(enabled)
                     }
+            }
+
+            if let openDiagnostics {
+                Section("Diagnostics & Compatibility") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Camera Diagnostics Center")
+                            Text("Inspect UVC capabilities, ranges, video formats, and export sanitized GitHub Issue reports.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Open Diagnostics…", action: openDiagnostics)
+                    }
+                }
             }
         }
         .formStyle(.grouped)

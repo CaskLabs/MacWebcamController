@@ -7,6 +7,18 @@ import Observation
 final class CameraManager {
     private(set) var cameras: [CameraInfo] = []
     private(set) var authorizationStatus: AVAuthorizationStatus = .notDetermined
+    private(set) var lastDiscoverySummary: UVCDiscoverySummary?
+
+    private struct AVDeviceSnapshot: Sendable {
+        let uniqueID: String
+        let localizedName: String
+        let modelID: String
+        let manufacturer: String
+        let deviceTypeName: String
+        let transportTypeName: String
+        let isUSBTransport: Bool
+        let isExternal: Bool
+    }
 
     private var discoverySession: AVCaptureDevice.DiscoverySession?
     private var refreshInProgress = false
@@ -54,6 +66,20 @@ final class CameraManager {
         if status == .authorized && discoverySession == nil {
             setupDiscoverySession()
         }
+    }
+
+    /// Reads live AVFoundation availability flags and supported video formats for a camera
+    /// without starting an `AVCaptureSession` or capturing camera images.
+    func inspectLiveAVMetadata(for cameraID: String) -> CameraAVDiagnostics? {
+        guard let device = AVCaptureDevice(uniqueID: cameraID) else {
+            return nil
+        }
+        return CameraAVDiagnostics(
+            isConnected: device.isConnected,
+            isSuspended: device.isSuspended,
+            isInUseByAnotherApplication: device.isInUseByAnotherApplication,
+            videoFormats: CameraVideoFormat.extract(from: device)
+        )
     }
 
     private func setupDiscoverySession() {
@@ -124,19 +150,34 @@ final class CameraManager {
         let avDevices = session.devices
 
         // Capture Sendable snapshots and existing UVC handles before launching detached task
-        let deviceNames = avDevices.map { ($0.uniqueID, $0.localizedName, $0.modelID) }
+        let snapshots = avDevices.map { device in
+            AVDeviceSnapshot(
+                uniqueID: device.uniqueID,
+                localizedName: device.localizedName,
+                modelID: device.modelID,
+                manufacturer: device.manufacturer,
+                deviceTypeName: Self.deviceTypeDescription(device.deviceType),
+                transportTypeName: Self.transportTypeDescription(device.transportType),
+                isUSBTransport: Self.isUSBTransport(device.transportType),
+                isExternal: device.deviceType == .external
+            )
+        }
         let existingUVCDevices = cameras.compactMap { $0.uvcDevice as? UVCDevice }
 
         Task.detached(priority: .userInitiated) {
-            let uvcDevices = UVCDeviceDiscovery.discoverDevices(reusing: existingUVCDevices)
+            let discovery = UVCDeviceDiscovery.discoverDevicesWithDiagnostics(reusing: existingUVCDevices)
+            let uvcDevices = discovery.devices
+            let discoverySummary = discovery.summary
             let candidates = uvcDevices.map {
                 CameraMatchCandidate(name: $0.name, locationID: $0.locationID,
                                      vendorID: $0.vendorID, productID: $0.productID)
             }
-            var infos = deviceNames.map { (uniqueID, localizedName, modelID) in
+            var infos = snapshots.map { snapshot in
                 CameraManager.matchCameraFrom(
-                    uniqueID: uniqueID, localizedName: localizedName, modelID: modelID,
-                    uvcDevices: uvcDevices, candidates: candidates
+                    snapshot: snapshot,
+                    uvcDevices: uvcDevices,
+                    candidates: candidates,
+                    discoverySummary: discoverySummary
                 )
             }
             // Reject all collisions rather than arbitrarily assigning one physical
@@ -146,11 +187,12 @@ final class CameraManager {
             }
             infos = infos.map { info in
                 guard let device = info.uvcDevice, counts[ObjectIdentifier(device)] != 1 else { return info }
-                return info.withUVCDevice(nil)
+                return info.withUVCDevice(nil, usbConnectionStatus: .uvcMatchAmbiguous)
             }
             let refreshedCameras = infos
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                self.lastDiscoverySummary = discoverySummary
                 if self.cameras != refreshedCameras {
                     self.cameras = refreshedCameras
                 }
@@ -168,26 +210,76 @@ final class CameraManager {
     // MARK: - AVFoundation <-> IOKit Matching
 
     nonisolated private static func matchCameraFrom(
-        uniqueID: String, localizedName: String, modelID: String,
-        uvcDevices: [UVCDevice], candidates: [CameraMatchCandidate]
+        snapshot: AVDeviceSnapshot,
+        uvcDevices: [UVCDevice],
+        candidates: [CameraMatchCandidate],
+        discoverySummary: UVCDiscoverySummary
     ) -> CameraInfo {
-        let locationID = extractLocationID(from: uniqueID)
-        let (vendorID, productID) = extractVendorProduct(from: modelID)
+        let locationID = extractLocationID(from: snapshot.uniqueID)
+        let (vendorID, productID) = extractVendorProduct(from: snapshot.modelID)
 
         let index = uniqueCandidateIndex(locationID: locationID, vendorID: vendorID,
-                                         productID: productID, name: localizedName,
+                                         productID: productID, name: snapshot.localizedName,
                                          candidates: candidates)
         let uvcDevice = index.map { uvcDevices[$0] }
 
+        let connectionStatus: USBConnectionStatus
+        if let uvcDevice {
+            if uvcDevice.processingUnitID != 0 || uvcDevice.cameraTerminalID != 0 {
+                connectionStatus = .connectedUVC
+            } else {
+                connectionStatus = .connectedUVCIncompleteDescriptor
+            }
+        } else if !snapshot.isUSBTransport && locationID == nil && vendorID == 0 && !snapshot.isExternal {
+            connectionStatus = .connectedNonUSB(deviceType: snapshot.deviceTypeName)
+        } else if let issue = discoverySummary.issues.first {
+            connectionStatus = .uvcDeviceOpenFailed(issue.reason)
+        } else {
+            connectionStatus = .uvcMatchMissing
+        }
+
         return CameraInfo(
-            id: uniqueID,
-            name: localizedName,
-            modelID: modelID,
+            id: snapshot.uniqueID,
+            name: snapshot.localizedName,
+            modelID: snapshot.modelID,
+            manufacturer: snapshot.manufacturer,
+            deviceTypeName: snapshot.deviceTypeName,
+            transportTypeName: snapshot.transportTypeName,
             locationID: locationID ?? 0,
             vendorID: vendorID,
             productID: productID,
+            usbConnectionStatus: connectionStatus,
             uvcDevice: uvcDevice
         )
+    }
+
+    nonisolated static func deviceTypeDescription(_ type: AVCaptureDevice.DeviceType) -> String {
+        switch type {
+        case .external:               "External"
+        case .builtInWideAngleCamera: "Built-In"
+        case .continuityCamera:       "Continuity Camera"
+        default:                      type.rawValue
+        }
+    }
+
+    nonisolated static func isUSBTransport(_ transportType: Int32) -> Bool {
+        UInt32(bitPattern: transportType) == 0x75736220 // 'usb '
+    }
+
+    nonisolated static func transportTypeDescription(_ transportType: Int32) -> String {
+        let code = UInt32(bitPattern: transportType)
+        switch code {
+        case 0x75736220: return "USB"          // 'usb '
+        case 0x626C746E: return "Built-In"     // 'bltn'
+        case 0x76697274: return "Virtual"      // 'virt'
+        case 0x70636920: return "PCI"          // 'pci '
+        case 0x7468756E: return "Thunderbolt"  // 'thun'
+        case 0x77696669: return "Wi-Fi"        // 'wifi'
+        case 0x626C7468: return "Bluetooth"    // 'blth'
+        case 0x61697270: return "AirPlay"      // 'airp'
+        case 0:          return "Unknown"
+        default:         return CameraVideoFormat.fourCharCodeString(code)
+        }
     }
 
     /// An ambiguous match must never grant hardware write access.
