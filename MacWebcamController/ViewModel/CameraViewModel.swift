@@ -76,19 +76,12 @@ final class CameraViewModel {
     }
 
     nonisolated private func recordFailure(_ entry: FailedControlRequest) {
-        let updated = failureLog.record(entry)
+        failureLog.record(entry)
         Task { @MainActor [weak self] in
-            self?.failedControlRequests = updated
+            // A clear may have happened since the I/O queue recorded this request.
+            guard let self else { return }
+            self.failedControlRequests = self.failureLog.entries()
         }
-    }
-
-    nonisolated private func storeFailures(_ entries: [FailedControlRequest]) -> [FailedControlRequest]? {
-        guard !entries.isEmpty else { return nil }
-        var latest: [FailedControlRequest] = []
-        for entry in entries {
-            latest = failureLog.record(entry)
-        }
-        return latest
     }
 
     // MARK: - Camera Selection
@@ -375,8 +368,6 @@ final class CameraViewModel {
             return
         }
 
-        let updatedFailures = request.isCancelled ? nil : storeFailures(loadFailures)
-
         if anySupported {
             let entry = DeviceCapabilityCache.Entry(
                 ranges: workingRanges,
@@ -391,11 +382,13 @@ final class CameraViewModel {
             }
         }
 
+        let failures = loadFailures
         let loadedControls = updated
         Task { @MainActor [weak self] in
             guard let self, !request.isCancelled, self.loadRequest === request else { return }
-            if let updatedFailures {
-                self.failedControlRequests = updatedFailures
+            if !failures.isEmpty {
+                for failure in failures { self.failureLog.record(failure) }
+                self.failedControlRequests = self.failureLog.entries()
             }
             self.applyLoadedControls(loadedControls)
             self.autoExposureSupported = aeSupported

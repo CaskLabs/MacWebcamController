@@ -33,6 +33,7 @@
 		A100000024 /* DiagnosticReportGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000027 /* DiagnosticReportGenerator.swift */; };
 		A100000025 /* CameraDiagnosticsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000028 /* CameraDiagnosticsViewModel.swift */; };
 		A100000026 /* DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000029 /* DiagnosticsView.swift */; };
+		A100000027 /* AppTextSize.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000030 /* AppTextSize.swift */; };
 		A200000001 /* UVCDescriptorParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000001 /* UVCDescriptorParserTests.swift */; };
 		A200000002 /* UVCValueCodecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000002 /* UVCValueCodecTests.swift */; };
 		A200000003 /* SettingsPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000003 /* SettingsPersistenceTests.swift */; };
@@ -42,6 +43,7 @@
 		A200000008 /* ControlSliderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000008 /* ControlSliderTests.swift */; };
 		A200000009 /* UVCControlProberTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000009 /* UVCControlProberTests.swift */; };
 		A200000010 /* CameraDiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000010 /* CameraDiagnosticsTests.swift */; };
+		A200000011 /* AppTextSizeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000011 /* AppTextSizeTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -84,6 +86,7 @@
 		B100000027 /* DiagnosticReportGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticReportGenerator.swift; sourceTree = "<group>"; };
 		B100000028 /* CameraDiagnosticsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraDiagnosticsViewModel.swift; sourceTree = "<group>"; };
 		B100000029 /* DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
+		B100000030 /* AppTextSize.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTextSize.swift; sourceTree = "<group>"; };
 		B200000001 /* UVCDescriptorParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCDescriptorParserTests.swift; sourceTree = "<group>"; };
 		B200000002 /* UVCValueCodecTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCValueCodecTests.swift; sourceTree = "<group>"; };
 		B200000003 /* SettingsPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPersistenceTests.swift; sourceTree = "<group>"; };
@@ -94,6 +97,7 @@
 		B200000008 /* ControlSliderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlSliderTests.swift; sourceTree = "<group>"; };
 		B200000009 /* UVCControlProberTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCControlProberTests.swift; sourceTree = "<group>"; };
 		B200000010 /* CameraDiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraDiagnosticsTests.swift; sourceTree = "<group>"; };
+		B200000011 /* AppTextSizeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTextSizeTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -154,6 +158,7 @@
 				B100000024 /* CameraPreviewView.swift */,
 				B100000025 /* SettingsView.swift */,
 				B100000029 /* DiagnosticsView.swift */,
+				B100000030 /* AppTextSize.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -238,6 +243,7 @@
 				B200000006 /* CameraViewModelTests.swift */,
 				B200000009 /* UVCControlProberTests.swift */,
 				B200000010 /* CameraDiagnosticsTests.swift */,
+				B200000011 /* AppTextSizeTests.swift */,
 			);
 			path = MacWebcamControllerTests;
 			sourceTree = "<group>";
@@ -363,6 +369,7 @@
 				A100000024 /* DiagnosticReportGenerator.swift in Sources */,
 				A100000025 /* CameraDiagnosticsViewModel.swift in Sources */,
 				A100000026 /* DiagnosticsView.swift in Sources */,
+				A100000027 /* AppTextSize.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -379,6 +386,7 @@
 				A200000006 /* CameraViewModelTests.swift in Sources */,
 				A200000009 /* UVCControlProberTests.swift in Sources */,
 				A200000010 /* CameraDiagnosticsTests.swift in Sources */,
+				A200000011 /* AppTextSizeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

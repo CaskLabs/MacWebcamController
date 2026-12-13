@@ -12,7 +12,6 @@ struct CameraPickerView: View {
                     .foregroundStyle(.secondary)
                 Text("No external cameras found")
                     .foregroundStyle(.secondary)
-                    .font(.subheadline)
             }
         } else {
             CameraPopUpButton(
@@ -31,6 +30,7 @@ struct CameraPickerView: View {
 /// Native macOS pop-up button so camera selection is unmistakably interactive
 /// (bezel + double-chevron indicator) and opens a floating menu with no layout shift.
 private struct CameraPopUpButton: NSViewRepresentable {
+    @Environment(AppTextSize.self) private var textSize
     let cameras: [CameraInfo]
     let selectedCameraID: String?
     let onSelect: (CameraInfo) -> Void
@@ -41,7 +41,6 @@ private struct CameraPopUpButton: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: false)
-        button.controlSize = .regular
         button.target = context.coordinator
         button.action = #selector(Coordinator.selectionChanged(_:))
         button.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -61,6 +60,12 @@ private struct CameraPopUpButton: NSViewRepresentable {
     }
 
     private func sync(_ button: NSPopUpButton, coordinator: Coordinator) {
+        let controlSize: NSControl.ControlSize = textSize.points > 15 ? .large : .regular
+        if button.controlSize != controlSize { button.controlSize = controlSize }
+        let font = NSFont.systemFont(ofSize: textSize.size)
+        if button.font != font { button.font = font }
+        if button.menu?.font != font { button.menu?.font = font }
+
         let signature = cameras.map { ($0.id, $0.name, $0.uvcDevice != nil) }
         let needsPlaceholder = selectedCameraID == nil
         let menuChanged = coordinator.needsMenuRebuild(signature: signature, hasPlaceholder: needsPlaceholder)

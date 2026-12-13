@@ -521,7 +521,7 @@ struct CameraDiagnosticsSnapshot: Sendable, Equatable {
     let probeReport: UVCControlProber.DeviceProbeReport?
     let avDiagnostics: CameraAVDiagnostics?
     let discoverySummary: UVCDiscoverySummary?
-    let runtimeFailedRequests: [FailedControlRequest]
+    var runtimeFailedRequests: [FailedControlRequest]
     /// Sensitive strings (such as serial numbers or raw AVFoundation unique IDs) kept ONLY
     /// so `DiagnosticReportSanitizer` can scrub them from any free-text field before export.
     let sensitiveIdentifiers: [String]

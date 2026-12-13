@@ -9,15 +9,13 @@ final class CameraManager {
     private(set) var authorizationStatus: AVAuthorizationStatus = .notDetermined
     private(set) var lastDiscoverySummary: UVCDiscoverySummary?
 
-    private struct AVDeviceSnapshot: Sendable {
+    struct AVDeviceSnapshot: Sendable {
         let uniqueID: String
         let localizedName: String
         let modelID: String
         let manufacturer: String
         let deviceTypeName: String
-        let transportTypeName: String
-        let isUSBTransport: Bool
-        let isExternal: Bool
+        let transportType: Int32
     }
 
     private var discoverySession: AVCaptureDevice.DiscoverySession?
@@ -157,9 +155,7 @@ final class CameraManager {
                 modelID: device.modelID,
                 manufacturer: device.manufacturer,
                 deviceTypeName: Self.deviceTypeDescription(device.deviceType),
-                transportTypeName: Self.transportTypeDescription(device.transportType),
-                isUSBTransport: Self.isUSBTransport(device.transportType),
-                isExternal: device.deviceType == .external
+                transportType: device.transportType
             )
         }
         let existingUVCDevices = cameras.compactMap { $0.uvcDevice as? UVCDevice }
@@ -209,18 +205,22 @@ final class CameraManager {
 
     // MARK: - AVFoundation <-> IOKit Matching
 
-    nonisolated private static func matchCameraFrom(
+    nonisolated static func matchCameraFrom(
         snapshot: AVDeviceSnapshot,
         uvcDevices: [UVCDevice],
         candidates: [CameraMatchCandidate],
         discoverySummary: UVCDiscoverySummary
     ) -> CameraInfo {
-        let locationID = extractLocationID(from: snapshot.uniqueID)
+        let isVirtual = snapshot.transportType == 0x76697274 // 'virt'
+        let locationID = isVirtual ? nil : extractLocationID(from: snapshot.uniqueID)
         let (vendorID, productID) = extractVendorProduct(from: snapshot.modelID)
 
-        let index = uniqueCandidateIndex(locationID: locationID, vendorID: vendorID,
-                                         productID: productID, name: snapshot.localizedName,
-                                         candidates: candidates)
+        let failure = discoverySummary.openFailure(at: locationID)
+        // A failed camera must not fall back to another port with the same model or name.
+        let index = isVirtual ? nil : uniqueCandidateIndex(
+            locationID: locationID, vendorID: vendorID, productID: productID,
+            name: snapshot.localizedName, candidates: candidates, requireLocation: failure != nil
+        )
         let uvcDevice = index.map { uvcDevices[$0] }
 
         let connectionStatus: USBConnectionStatus
@@ -230,10 +230,10 @@ final class CameraManager {
             } else {
                 connectionStatus = .connectedUVCIncompleteDescriptor
             }
-        } else if !snapshot.isUSBTransport && locationID == nil && vendorID == 0 && !snapshot.isExternal {
+        } else if isVirtual || (!isUSBTransport(snapshot.transportType) && locationID == nil && vendorID == 0) {
             connectionStatus = .connectedNonUSB(deviceType: snapshot.deviceTypeName)
-        } else if let issue = discoverySummary.issues.first {
-            connectionStatus = .uvcDeviceOpenFailed(issue.reason)
+        } else if let failure {
+            connectionStatus = .uvcDeviceOpenFailed(failure.reason)
         } else {
             connectionStatus = .uvcMatchMissing
         }
@@ -244,7 +244,7 @@ final class CameraManager {
             modelID: snapshot.modelID,
             manufacturer: snapshot.manufacturer,
             deviceTypeName: snapshot.deviceTypeName,
-            transportTypeName: snapshot.transportTypeName,
+            transportTypeName: transportTypeDescription(snapshot.transportType),
             locationID: locationID ?? 0,
             vendorID: vendorID,
             productID: productID,
@@ -285,7 +285,7 @@ final class CameraManager {
     /// An ambiguous match must never grant hardware write access.
     nonisolated static func uniqueCandidateIndex(
         locationID: UInt32?, vendorID: UInt16, productID: UInt16,
-        name: String, candidates: [CameraMatchCandidate]
+        name: String, candidates: [CameraMatchCandidate], requireLocation: Bool = false
     ) -> Int? {
         func resolve(_ indices: [Int]) -> Int? {
             if indices.count == 1 { return indices.first }
@@ -303,6 +303,7 @@ final class CameraManager {
             }
             if !matches.isEmpty { return resolve(matches) }
         }
+        if requireLocation { return nil }
         if vendorID != 0 && productID != 0 {
             var matches: [Int] = []
             for idx in candidates.indices

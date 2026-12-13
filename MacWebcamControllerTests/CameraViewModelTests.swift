@@ -237,6 +237,42 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
     }
 
     @MainActor
+    func testClearedRuntimeFailuresStayClearedWhenProbeFinishes() async throws {
+        let suite = "CameraViewModelTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        persistence.save(value: 18, for: .brightness, cameraID: "camera")
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: persistence, ioQueue: queue)
+        let device = TestCameraDevice(writeBehavior: .fail)
+        await load(model, device: device)
+        XCTAssertEqual(model.failedRequests(for: "camera").count, 1)
+
+        let diagnostics = CameraDiagnosticsViewModel(cameraViewModel: model)
+        queue.suspend()
+        diagnostics.runDiagnostics(camera: model.selectedCamera, permissionStatus: .authorized,
+                                   discoverySummary: nil, avDiagnostics: nil)
+        diagnostics.clearRuntimeFailures()
+        let done = expectation(description: "Probe completed")
+        withObservationTracking {
+            _ = diagnostics.isProbing
+        } onChange: {
+            done.fulfill()
+        }
+        queue.resume()
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertTrue(try XCTUnwrap(diagnostics.snapshot).runtimeFailedRequests.isEmpty)
+        XCTAssertFalse(try XCTUnwrap(diagnostics.sanitizedMarkdownReport()).contains("| Restore |"))
+
+        // Later failures and clears must be reflected without another hardware probe.
+        await load(model, device: device)
+        XCTAssertEqual(diagnostics.snapshot?.runtimeFailedRequests.count, 1)
+        diagnostics.clearRuntimeFailures()
+        XCTAssertTrue(try XCTUnwrap(diagnostics.snapshot).runtimeFailedRequests.isEmpty)
+    }
+
+    @MainActor
     func testRecordsAndClearsFailedControlRequestsForDiagnostics() async {
         let suite = "CameraViewModelTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!

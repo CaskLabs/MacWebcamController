@@ -73,13 +73,14 @@ No additional configuration is needed — the app has the sandbox disabled to al
 ## Usage
 
 - **Menu bar icon (left-click)** — opens the compact popover with a camera picker and quick sliders for brightness, contrast, white balance, exposure and focus. Only supported quick controls are shown.
-- **Menu bar icon (right-click)** — shows a context menu with "Open Full Controls", "Camera Diagnostics…", "Settings", and "Quit"
+- **Menu bar icon (right-click)** — shows a context menu with "Open Full Controls", "Settings", and "Quit"
 - **Auto toggles** — Auto Exposure toggle appears above the exposure slider in both the popover and the full window; Auto White Balance and Auto Focus work the same way
 - **Reset button** — the ↺ button in the menu bar and "Reset All" in the full window reset supported manual controls to their device defaults. Controls currently managed by an enabled auto mode are skipped, and the auto modes themselves are not changed.
 - **Full controls** — click "Open Full Controls" (or right-click the icon) to open the main window with all UVC controls organised in collapsible sections
 - **Menu bar preview** — enable "Show Camera Preview in Menu Bar" in Settings to add a 16:9 live preview to the compact popover
 - **Settings** — click the gear icon in the popover footer, the main window, or the menu bar icon's right-click menu to open the settings page (appearance, menu bar preview, launch at login)
-- **Camera Diagnostics & Compatibility** — click the stethoscope icon in the popover or main window (or press `⇧⌘D`) to inspect live UVC probe results, hardware min/max/default/step values, video formats, permissions, and failed control requests. Use **Export Diagnostic Report** to save a sanitized Markdown report (excluding serial numbers and camera images) for GitHub Issues or [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+- **Text size** — use the minus, plus and reset buttons in **Settings → Appearance** or press `⌘−`, `⌘+` and `⌘0`. The app remembers the size (11–20 pt, default 13 pt) across all windows and the menu bar popover.
+- **Camera Diagnostics & Compatibility** — open **Settings → Open Diagnostics…** (or press `⇧⌘D` while the app is active) to inspect live UVC probe results, hardware min/max/default/step values, video formats, permissions, and failed control requests. Use **Export Diagnostic Report** to save a sanitized Markdown report (excluding serial numbers and camera images) for GitHub Issues or [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Presets** — in the Presets section, click + to save the current settings as a named preset; apply, update, or delete presets at any time
 
 Settings are restored automatically when the camera is selected again with the same AVFoundation device ID. Across USB ports, automatic migration requires a matching USB serial number, vendor/product IDs, and video-control interface. Camera names alone never trigger migration. Existing destination values and presets are preserved. Cameras without a serial number keep separate settings for each AVFoundation device ID.

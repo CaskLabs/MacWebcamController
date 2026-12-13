@@ -5,7 +5,7 @@ struct MenuBarView: View {
     @Environment(CameraManager.self) private var cameraManager
     @Environment(CameraViewModel.self) private var viewModel
     var openFullControls: () -> Void
-    var openDiagnostics: () -> Void = {}
+    @Environment(AppTextSize.self) private var textSize
     var openSettings: () -> Void
     @AppStorage("showPreviewInMenuBar") private var showPreviewInMenuBar = false
     @State private var isMenuPreviewActive = false
@@ -21,7 +21,6 @@ struct MenuBarView: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.yellow)
                     Text("Camera access denied.")
-                        .font(.caption)
                     Spacer()
                     Button("Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
@@ -29,7 +28,6 @@ struct MenuBarView: View {
                         }
                     }
                     .buttonStyle(.borderless)
-                    .font(.caption)
                     .foregroundStyle(Color.accentColor)
                 }
                 .padding(8)
@@ -79,14 +77,12 @@ struct MenuBarView: View {
                             Image(systemName: "video")
                                 .font(.title2)
                             Text("Show Preview")
-                                .font(.body)
                             Text("The camera remains available to other apps until requested.")
-                                .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: 146)
+                        .frame(minHeight: 146)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -99,14 +95,12 @@ struct MenuBarView: View {
                     ProgressView()
                         .scaleEffect(0.6)
                     Text("Loading controls…")
-                        .font(.body)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
             } else if viewModel.selectedCamera != nil {
                 if !viewModel.hasSupportedControls {
                     Text("Image controls are unavailable for this camera.")
-                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 if hasSupportedQuickControls {
@@ -127,7 +121,6 @@ struct MenuBarView: View {
                 }
             } else {
                 Text("Select a camera above to adjust settings.")
-                    .font(.body)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 8)
@@ -135,7 +128,6 @@ struct MenuBarView: View {
 
             if let error = viewModel.errorMessage {
                 Text(error)
-                    .font(.body)
                     .foregroundStyle(.red)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
@@ -154,12 +146,6 @@ struct MenuBarView: View {
 
                 Spacer()
 
-                CompactButton(help: "Camera Diagnostics", horizontalPadding: 12) {
-                    openDiagnostics()
-                } label: {
-                    Image(systemName: "stethoscope")
-                }
-
                 CompactButton(help: "Settings", horizontalPadding: 12) {
                     openSettings()
                 } label: {
@@ -174,7 +160,7 @@ struct MenuBarView: View {
             }
         }
         .padding(14)
-        .frame(width: 340)
+        .frame(width: max(340, 280 * textSize.scale))
         .onDisappear {
             isMenuPreviewActive = false
         }
@@ -208,21 +194,18 @@ struct MenuBarView: View {
                 set: { viewModel.setAutoExposure($0) }
             ))
             .toggleStyle(.switch)
-            .controlSize(.small)
         case .whiteBalanceTemperature where viewModel.whiteBalanceAutoSupported:
             Toggle("Auto", isOn: Binding(
                 get: { viewModel.whiteBalanceAutoEnabled },
                 set: { viewModel.setWhiteBalanceAuto($0) }
             ))
             .toggleStyle(.switch)
-            .controlSize(.small)
         case .focusAbsolute where viewModel.focusAutoSupported:
             Toggle("Auto", isOn: Binding(
                 get: { viewModel.focusAutoEnabled },
                 set: { viewModel.setFocusAuto($0) }
             ))
             .toggleStyle(.switch)
-            .controlSize(.small)
         default:
             EmptyView()
         }
@@ -241,7 +224,6 @@ private struct CompactButton<Label: View>: View {
     var body: some View {
         Button(action: action) {
             label()
-                .font(.body)
                 .padding(.horizontal, horizontalPadding)
                 .padding(.vertical, 6)
                 .background(

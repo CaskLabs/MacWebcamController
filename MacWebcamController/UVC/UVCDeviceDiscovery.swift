@@ -8,11 +8,14 @@ struct UVCDiscoveryIssue: Sendable, Equatable, Identifiable {
     let id: UUID
     let vcInterfaceNumber: UInt8
     let reason: String
+    /// Only device-open failures have a location. Zero means IOKit could not identify the port.
+    let openFailureLocationID: UInt32?
 
-    init(id: UUID = UUID(), vcInterfaceNumber: UInt8, reason: String) {
+    init(id: UUID = UUID(), vcInterfaceNumber: UInt8, reason: String, openFailureLocationID: UInt32? = nil) {
         self.id = id
         self.vcInterfaceNumber = vcInterfaceNumber
         self.reason = reason
+        self.openFailureLocationID = openFailureLocationID
     }
 }
 
@@ -21,6 +24,20 @@ struct UVCDiscoverySummary: Sendable, Equatable {
     let vcInterfaceCount: Int
     let openedDeviceCount: Int
     let issues: [UVCDiscoveryIssue]
+
+    func openFailure(at locationID: UInt32?) -> UVCDiscoveryIssue? {
+        guard let locationID, locationID != 0 else { return nil }
+        return issues.first { $0.openFailureLocationID == locationID }
+    }
+
+    /// Keep scan-wide counts and errors, but never attach another device's failure to a report.
+    func forCamera(at locationID: UInt32) -> Self {
+        let relevant = issues.filter { issue in
+            guard let port = issue.openFailureLocationID else { return true }
+            return port != 0 && port == locationID
+        }
+        return Self(vcInterfaceCount: vcInterfaceCount, openedDeviceCount: openedDeviceCount, issues: relevant)
+    }
 }
 
 /// Result of a full UVC discovery scan including diagnostics metadata.
@@ -177,9 +194,11 @@ enum UVCDeviceDiscovery {
             #if DEBUG
             print("[UVC Discovery]   IOUSBHostDevice (no capture) failed: \(error)")
             #endif
+            let location = registryInt(deviceService, key: kUSBDevicePropertyLocationID) ?? 0
             issues.append(UVCDiscoveryIssue(
                 vcInterfaceNumber: vcInterfaceNumber,
-                reason: "Failed to open IOUSBHostDevice: \(error.localizedDescription)"
+                reason: "Failed to open IOUSBHostDevice: \(error.localizedDescription)",
+                openFailureLocationID: UInt32(truncatingIfNeeded: location)
             ))
             return nil
         }

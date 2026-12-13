@@ -24,18 +24,33 @@ final class CameraDiagnosticsTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(sanitized.contains("[REDACTED]"))
     }
 
-    func testCollectSensitiveIdentifiersIgnoresShortGenericCameraIDs() {
+    func testCollectSensitiveIdentifiersKeepsShortAndAlphabeticIDs() {
         let shortTokens = DiagnosticReportSanitizer.collectSensitiveIdentifiers(
             cameraID: "camera",
-            deviceTokens: ["ABC123456"]
+            deviceTokens: ["ABC123456", " A ", "XY", "  "]
         )
-        XCTAssertEqual(shortTokens, ["ABC123456"])
+        XCTAssertEqual(shortTokens, ["ABC123456", "A", "XY", "camera"])
 
         let opaqueTokens = DiagnosticReportSanitizer.collectSensitiveIdentifiers(
             cameraID: "0x14200000046d085e",
             deviceTokens: ["ABC123456"]
         )
         XCTAssertEqual(opaqueTokens, ["ABC123456", "0x14200000046d085e"])
+    }
+
+    func testRedactionHandlesOneCharacterAndLiteralTokensWithoutRewritingPlaceholders() {
+        let cleaned = DiagnosticReportSanitizer.sanitize(
+            "Z / q. / ExampleAZ / [REDACTED] / SN: X",
+            sensitiveTokens: ["Z", "Q.", "ExampleAZ", "A"]
+        )
+        XCTAssertEqual(cleaned, "[REDACTED] / [REDACTED] / [REDACTED] / [REDACTED] / SN: [REDACTED]")
+    }
+
+    func testRedactionUnionsOverlappingSerialMatchesAndKeepsUnicodeIntact() {
+        let cleaned = DiagnosticReportSanitizer.sanitize(
+            "📷 SerialNumber=AB+CD EF (AB+CD EF)", sensitiveTokens: ["ab+cd ef", "CD"]
+        )
+        XCTAssertEqual(cleaned, "📷 SerialNumber=[REDACTED] ([REDACTED])")
     }
 
     // MARK: - Video Formats
@@ -237,12 +252,85 @@ final class CameraDiagnosticsTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(row.contains("UVC 1.5"))
     }
 
+    @MainActor
+    func testAllExportsRedactAlphabeticIDAndShortSerial() async throws {
+        let device = DiagnosticsMockDevice(serial: "ZQ", brightnessCurrent: 42)
+        let camera = CameraInfo(
+            id: "ExampleAVIdentifier", name: "Webcam zq (ExampleAVIdentifier)",
+            modelID: "EXAMPLEAVIDENTIFIER S/N=ZQ", locationID: 1, vendorID: 1, productID: 1, uvcDevice: device
+        )
+        let vm = CameraDiagnosticsViewModel(cameraViewModel: CameraViewModel())
+        vm.runDiagnostics(camera: camera, permissionStatus: .authorized, discoverySummary: nil, avDiagnostics: nil)
+        await waitForProbe(vm)
+
+        let snapshot = try XCTUnwrap(vm.snapshot)
+        let outputs = [
+            try XCTUnwrap(vm.sanitizedMarkdownReport()),
+            try XCTUnwrap(vm.compatibilityRow()),
+            DiagnosticReportGenerator.suggestedFilename(for: snapshot)
+        ]
+        for output in outputs {
+            XCTAssertTrue(output.lowercased().contains("webcam"))
+            XCTAssertFalse(output.lowercased().contains("exampleavidentifier"))
+            XCTAssertFalse(output.lowercased().contains("zq"))
+        }
+        XCTAssertTrue(outputs[0].contains("| 42 |"))
+    }
+
+    @MainActor
+    func testSwitchRemovesOldExportsAndStopsInFlightRangeRead() async throws {
+        let queue = DispatchQueue(label: "CameraDiagnosticsTests.switch")
+        let vm = CameraDiagnosticsViewModel(cameraViewModel: CameraViewModel(ioQueue: queue))
+        let started = expectation(description: "GET_MIN in progress")
+        let resume = DispatchSemaphore(value: 0)
+        let device = DiagnosticsMockDevice(serial: "Test", brightnessCurrent: 50) { request in
+            switch request {
+            case .getCurrent: break
+            case .getMinimum:
+                started.fulfill()
+                XCTAssertEqual(resume.wait(timeout: .now() + 5), .success)
+            default: XCTFail("Unexpected transfer after cancellation: \(request)")
+            }
+        }
+        let first = CameraInfo(id: "first", name: "Alpha", modelID: "", locationID: 1,
+                               vendorID: 1, productID: 1, uvcDevice: nil)
+        let second = CameraInfo(id: "second", name: "Beta", modelID: "", locationID: 2,
+                                vendorID: 2, productID: 2, uvcDevice: device)
+        vm.runDiagnostics(camera: first, permissionStatus: .authorized, discoverySummary: nil, avDiagnostics: nil)
+        XCTAssertTrue(try XCTUnwrap(vm.compatibilityRow()).contains("Alpha"))
+        vm.runDiagnostics(camera: second, permissionStatus: .authorized, discoverySummary: nil, avDiagnostics: nil)
+        await fulfillment(of: [started], timeout: 3)
+        XCTAssertEqual(vm.inspectedCameraID, second.id)
+        XCTAssertTrue(vm.isProbing)
+        XCTAssertNil(vm.snapshot)
+        XCTAssertNil(vm.sanitizedMarkdownReport())
+        XCTAssertNil(vm.compatibilityRow())
+
+        vm.runDiagnostics(camera: first, permissionStatus: .authorized, discoverySummary: nil, avDiagnostics: nil)
+        resume.signal()
+        await drain(queue)
+        XCTAssertFalse(vm.isProbing)
+        XCTAssertEqual(vm.snapshot?.cameraName, first.name)
+    }
+
+    @MainActor
+    private func waitForProbe(_ vm: CameraDiagnosticsViewModel) async {
+        guard vm.isProbing else { return }
+        let done = expectation(description: "Diagnostics probe completed")
+        withObservationTracking {
+            _ = vm.isProbing
+        } onChange: {
+            done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 3)
+    }
+
     // MARK: - ViewModel Async Probing & Cancellation
 
     @MainActor
     func testDiagnosticsViewModelProbesAsynchronouslyAndCancelsStaleSwitch() async {
         let queue = DispatchQueue(label: "CameraDiagnosticsTests.\(UUID())")
-        let vm = CameraDiagnosticsViewModel()
+        let vm = CameraDiagnosticsViewModel(cameraViewModel: CameraViewModel(ioQueue: queue))
 
         let slowDevice = DiagnosticsMockDevice(serial: "SN-SLOW-12345", brightnessCurrent: 55)
         let slowCamera = CameraInfo(
@@ -276,9 +364,7 @@ final class CameraDiagnosticsTests: XCTestCase, @unchecked Sendable {
             camera: slowCamera,
             permissionStatus: .authorized,
             discoverySummary: nil,
-            avDiagnostics: nil,
-            runtimeFailedRequests: [],
-            runOnIOQueue: { queue.async(execute: $0) }
+            avDiagnostics: nil
         )
         XCTAssertTrue(vm.isProbing)
 
@@ -287,9 +373,7 @@ final class CameraDiagnosticsTests: XCTestCase, @unchecked Sendable {
             camera: previewOnlyCamera,
             permissionStatus: .authorized,
             discoverySummary: nil,
-            avDiagnostics: nil,
-            runtimeFailedRequests: [],
-            runOnIOQueue: { queue.async(execute: $0) }
+            avDiagnostics: nil
         )
         XCTAssertFalse(vm.isProbing)
         XCTAssertEqual(vm.snapshot?.cameraName, "FaceTime HD Camera")
@@ -303,22 +387,13 @@ final class CameraDiagnosticsTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(vm.snapshot?.probeReport)
 
         // Now run a normal probe to completion.
-        let done = expectation(description: "Diagnostics probe completed")
         vm.runDiagnostics(
             camera: slowCamera,
             permissionStatus: .authorized,
             discoverySummary: UVCDiscoverySummary(vcInterfaceCount: 1, openedDeviceCount: 1, issues: []),
-            avDiagnostics: nil,
-            runtimeFailedRequests: [],
-            runOnIOQueue: { queue.async(execute: $0) }
+            avDiagnostics: nil
         )
-        withObservationTracking {
-            _ = vm.isProbing
-        } onChange: {
-            done.fulfill()
-        }
-        await fulfillment(of: [done], timeout: 3)
-
+        await waitForProbe(vm)
         XCTAssertFalse(vm.isProbing)
         XCTAssertEqual(vm.snapshot?.cameraName, "Slow Camera")
         XCTAssertEqual(vm.snapshot?.compatibilityRating, .full)
@@ -358,7 +433,10 @@ private final class DiagnosticsMockDevice: CameraControlling, @unchecked Sendabl
     let sensitiveIdentifiersForRedaction: [String]
     private let brightnessCurrent: Int
 
-    init(serial: String, brightnessCurrent: Int) {
+    private let onRead: @Sendable (UVCRequest) -> Void
+
+    init(serial: String, brightnessCurrent: Int, onRead: @escaping @Sendable (UVCRequest) -> Void = { _ in }) {
+        self.onRead = onRead
         self.sensitiveIdentifiersForRedaction = [serial]
         self.brightnessCurrent = brightnessCurrent
     }
@@ -373,6 +451,7 @@ private final class DiagnosticsMockDevice: CameraControlling, @unchecked Sendabl
     }
     func getValue(for control: UVCControl, request: UVCRequest) throws -> Int {
         guard control == .brightness else { throw UVCDeviceError.stall }
+        onRead(request)
         switch request {
         case .getCurrent:    return brightnessCurrent
         case .getMinimum:    return 0

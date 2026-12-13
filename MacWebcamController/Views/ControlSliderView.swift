@@ -39,10 +39,9 @@ struct ControlSliderView<Accessory: View>: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(control.displayName)
-                    .font(.subheadline)
                 Spacer()
                 Text("\(Int(localValue.rounded()))")
-                    .font(.subheadline.monospacedDigit())
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 40, alignment: .trailing)
             }
@@ -93,7 +92,6 @@ struct ControlSliderView<Accessory: View>: View {
 
             if let error = currentState.error {
                 Text(error)
-                    .font(.caption2)
                     .foregroundStyle(.red)
             }
         }

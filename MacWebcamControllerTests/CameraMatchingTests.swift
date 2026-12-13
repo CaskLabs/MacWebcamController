@@ -53,4 +53,37 @@ final class CameraMatchingTests: XCTestCase {
         XCTAssertFalse(CameraManager.nameSimilar("", "Webcam"))
     }
 
+    func testOpenFailuresMatchOnlyTheCorrectUSBPort() {
+        let first = UVCDiscoveryIssue(vcInterfaceNumber: 0, reason: "Port one failed", openFailureLocationID: 1)
+        let second = UVCDiscoveryIssue(vcInterfaceNumber: 0, reason: "Port two failed", openFailureLocationID: 2)
+        let unknown = UVCDiscoveryIssue(vcInterfaceNumber: 0, reason: "Unknown port", openFailureLocationID: 0)
+        let scan = UVCDiscoveryIssue(vcInterfaceNumber: 0, reason: "Scan failure")
+        let summary = UVCDiscoverySummary(vcInterfaceCount: 3, openedDeviceCount: 0, issues: [unknown, scan, first, second])
+
+        func match(_ id: String, transport: Int32 = 0x75736220) -> CameraInfo {
+            let avDevice = CameraManager.AVDeviceSnapshot(
+                uniqueID: id, localizedName: "Webcam", modelID: "VID_046D&PID_085D",
+                manufacturer: "", deviceTypeName: "External", transportType: transport
+            )
+            return CameraManager.matchCameraFrom(snapshot: avDevice, uvcDevices: [], candidates: [],
+                                                 discoverySummary: summary)
+        }
+
+        XCTAssertEqual(match("0x00000002").usbConnectionStatus, .uvcDeviceOpenFailed(second.reason))
+        XCTAssertEqual(match("0x00000003").usbConnectionStatus, .uvcMatchMissing)
+        XCTAssertEqual(match("unknown").usbConnectionStatus, .uvcMatchMissing)
+        XCTAssertEqual(match("0x00000001", transport: 0x76697274).usbConnectionStatus,
+                       .connectedNonUSB(deviceType: "External"))
+        XCTAssertEqual(summary.forCamera(at: 2).issues, [scan, second])
+        XCTAssertEqual(summary.forCamera(at: 0).issues, [scan])
+    }
+
+    func testKnownOpenFailureCannotFallBackToIdenticalCameraOnAnotherPort() {
+        let candidates = [CameraMatchCandidate(name: "Webcam", locationID: 2, vendorID: 10, productID: 20)]
+        XCTAssertNil(CameraManager.uniqueCandidateIndex(locationID: 1, vendorID: 10, productID: 20,
+                                                        name: "Webcam", candidates: candidates, requireLocation: true))
+        XCTAssertEqual(CameraManager.uniqueCandidateIndex(locationID: 2, vendorID: 10, productID: 20,
+                                                          name: "Webcam", candidates: candidates, requireLocation: true), 0)
+    }
+
 }

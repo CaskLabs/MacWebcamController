@@ -3,7 +3,6 @@ import SwiftUI
 
 struct DiagnosticsView: View {
     @Environment(CameraManager.self) private var cameraManager
-    @Environment(CameraViewModel.self) private var cameraViewModel
     @Environment(CameraDiagnosticsViewModel.self) private var diagnosticsVM
 
     @State private var controlFilter: DiagnosticsViewControlFilter = .all
@@ -25,7 +24,6 @@ struct DiagnosticsView: View {
                     if let snapshot = diagnosticsVM.snapshot {
                         CompatibilitySummaryCard(
                             snapshot: snapshot,
-                            isProbing: diagnosticsVM.isProbing,
                             onRequestPermission: { cameraManager.startDiscovery() },
                             onOpenSystemSettings: openCameraPrivacySettings
                         )
@@ -34,7 +32,6 @@ struct DiagnosticsView: View {
 
                         UVCCapabilitiesCard(
                             snapshot: snapshot,
-                            isProbing: diagnosticsVM.isProbing,
                             filter: $controlFilter
                         )
 
@@ -43,10 +40,7 @@ struct DiagnosticsView: View {
                         FailedRequestsCard(
                             snapshot: snapshot,
                             canClearRuntimeLog: !snapshot.runtimeFailedRequests.isEmpty,
-                            onClearRuntimeLog: {
-                                cameraViewModel.clearFailedControlRequests(for: diagnosticsVM.inspectedCameraID)
-                                diagnosticsVM.syncRuntimeFailures(from: cameraViewModel)
-                            }
+                            onClearRuntimeLog: diagnosticsVM.clearRuntimeFailures
                         )
 
                         CompatibilityExportCard(
@@ -59,7 +53,6 @@ struct DiagnosticsView: View {
                     } else if diagnosticsVM.isProbing {
                         HStack(spacing: 10) {
                             ProgressView()
-                                .controlSize(.small)
                             Text("Probing camera hardware…")
                                 .foregroundStyle(.secondary)
                         }
@@ -78,48 +71,44 @@ struct DiagnosticsView: View {
             .scrollContentBackground(.hidden)
         }
         .frame(minWidth: 720, minHeight: 520)
-        .onAppear {
-            if diagnosticsVM.snapshot == nil && !diagnosticsVM.isProbing {
-                diagnosticsVM.refresh(
-                    cameraManager: cameraManager,
-                    cameraViewModel: cameraViewModel
-                )
-            }
-        }
         .onChange(of: cameraManager.cameras) { _, _ in
-            diagnosticsVM.refresh(
-                cameraManager: cameraManager,
-                cameraViewModel: cameraViewModel
-            )
+            diagnosticsVM.refresh(cameraManager: cameraManager)
         }
         .onChange(of: cameraManager.authorizationStatus) { _, _ in
-            diagnosticsVM.refresh(
-                cameraManager: cameraManager,
-                cameraViewModel: cameraViewModel
-            )
-        }
-        .onChange(of: cameraViewModel.failedControlRequests) { _, _ in
-            diagnosticsVM.syncRuntimeFailures(from: cameraViewModel)
+            diagnosticsVM.refresh(cameraManager: cameraManager)
         }
     }
 
     // MARK: - Header Bar
 
     private var headerBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                probeControls
+                Spacer()
+                reportActions
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                probeControls
+                reportActions
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.bar)
+    }
+
+    private var probeControls: some View {
         HStack(spacing: 10) {
             if cameraManager.cameras.isEmpty {
                 Label("No cameras detected", systemImage: "camera.slash")
-                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
                 Picker("Camera", selection: Binding<String>(
                     get: { diagnosticsVM.inspectedCameraID ?? cameraManager.cameras.first?.id ?? "" },
                     set: { newID in
-                        diagnosticsVM.refresh(
-                            cameraManager: cameraManager,
-                            cameraViewModel: cameraViewModel,
-                            preferredCameraID: newID
-                        )
+                        diagnosticsVM.refresh(cameraManager: cameraManager, preferredCameraID: newID)
                     }
                 )) {
                     ForEach(cameraManager.cameras) { camera in
@@ -137,10 +126,7 @@ struct DiagnosticsView: View {
             }
 
             Button {
-                diagnosticsVM.refresh(
-                    cameraManager: cameraManager,
-                    cameraViewModel: cameraViewModel
-                )
+                diagnosticsVM.refresh(cameraManager: cameraManager)
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
             }
@@ -152,18 +138,16 @@ struct DiagnosticsView: View {
                 get: { diagnosticsVM.includeUnadvertisedControls },
                 set: { newValue in
                     diagnosticsVM.includeUnadvertisedControls = newValue
-                    diagnosticsVM.refresh(
-                        cameraManager: cameraManager,
-                        cameraViewModel: cameraViewModel
-                    )
+                    diagnosticsVM.refresh(cameraManager: cameraManager)
                 }
             ))
             .toggleStyle(.checkbox)
-            .controlSize(.small)
             .help("Also send GET_INFO / GET_CUR to UVC control selectors not advertised in bmControls")
+        }
+    }
 
-            Spacer()
-
+    private var reportActions: some View {
+        HStack(spacing: 10) {
             Button {
                 diagnosticsVM.copyDiagnosticReport()
             } label: {
@@ -177,13 +161,10 @@ struct DiagnosticsView: View {
             } label: {
                 Label("Export Diagnostic Report", systemImage: "square.and.arrow.up")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(AppButtonStyle(prominent: true))
             .disabled(diagnosticsVM.snapshot == nil)
             .help("Save a sanitized diagnostic report without serial numbers or camera images")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.bar)
     }
 
     private func statusBanner(message: String, isError: Bool) -> some View {
@@ -191,7 +172,6 @@ struct DiagnosticsView: View {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(isError ? Color.red : Color.green)
             Text(message)
-                .font(.caption)
             Spacer()
             Button {
                 diagnosticsVM.dismissStatus()
@@ -236,11 +216,17 @@ private struct DiagnosticsCard<Trailing: View, Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Label(title, systemImage: systemImage)
-                    .font(.headline)
-                Spacer()
-                trailing
+            let heading = Label(title, systemImage: systemImage).fontWeight(.semibold)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    heading
+                    Spacer()
+                    trailing
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    heading
+                    trailing
+                }
             }
 
             content
@@ -261,7 +247,6 @@ private extension DiagnosticsCard where Trailing == EmptyView {
 
 private struct CompatibilitySummaryCard: View {
     let snapshot: CameraDiagnosticsSnapshot
-    let isProbing: Bool
     let onRequestPermission: () -> Void
     let onOpenSystemSettings: () -> Void
 
@@ -270,39 +255,49 @@ private struct CompatibilitySummaryCard: View {
             title: "Diagnostics & Compatibility Overview",
             systemImage: "checkmark.shield",
             trailing: {
-                HStack(spacing: 8) {
-                    if isProbing {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    StatusPill(
-                        text: snapshot.compatibilityRating.rawValue,
-                        tint: ratingTint(snapshot.compatibilityRating)
-                    )
-                }
+                StatusPill(
+                    text: snapshot.compatibilityRating.rawValue,
+                    tint: ratingTint(snapshot.compatibilityRating)
+                )
             }
         ) {
-            HStack(spacing: 10) {
-                SummaryTile(
-                    label: "Camera Permission",
-                    value: snapshot.permissionStatus.displayName,
-                    tint: permissionTint(snapshot.permissionStatus)
-                )
-                SummaryTile(
-                    label: "USB Connection",
-                    value: snapshot.usbConnectionStatus.displayName,
-                    tint: connectionTint(snapshot.usbConnectionStatus)
-                )
-                SummaryTile(
-                    label: "UVC Controls",
-                    value: "\(snapshot.usableControls.count)/\(snapshot.totalControlCount) · \(snapshot.supportedAutoControls.count)/3 auto",
-                    tint: snapshot.usableControls.isEmpty ? .secondary : .blue
-                )
-                SummaryTile(
-                    label: "Failed Requests",
-                    value: "\(snapshot.allFailedRequests.count)",
-                    tint: snapshot.allFailedRequests.isEmpty ? .green : .orange
-                )
+            let permission = SummaryTile(
+                label: "Camera Permission",
+                value: snapshot.permissionStatus.displayName,
+                tint: permissionTint(snapshot.permissionStatus)
+            )
+            let connection = SummaryTile(
+                label: "USB Connection",
+                value: snapshot.usbConnectionStatus.displayName,
+                tint: connectionTint(snapshot.usbConnectionStatus)
+            )
+            let controls = SummaryTile(
+                label: "UVC Controls",
+                value: "\(snapshot.usableControls.count)/\(snapshot.totalControlCount) · \(snapshot.supportedAutoControls.count)/3 auto",
+                tint: snapshot.usableControls.isEmpty ? .secondary : .blue
+            )
+            let failures = SummaryTile(
+                label: "Failed Requests",
+                value: "\(snapshot.allFailedRequests.count)",
+                tint: snapshot.allFailedRequests.isEmpty ? .green : .orange
+            )
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    permission
+                    connection
+                    controls
+                    failures
+                }
+                Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 10) {
+                    GridRow {
+                        permission
+                        connection
+                    }
+                    GridRow {
+                        controls
+                        failures
+                    }
+                }
             }
 
             if !snapshot.permissionStatus.isAuthorized {
@@ -310,15 +305,12 @@ private struct CompatibilitySummaryCard: View {
                     Image(systemName: "lock.shield")
                         .foregroundStyle(.orange)
                     Text(snapshot.permissionStatus.detailMessage)
-                        .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     if snapshot.permissionStatus == .notDetermined {
                         Button("Request Camera Access", action: onRequestPermission)
-                            .controlSize(.small)
                     } else if snapshot.permissionStatus == .denied || snapshot.permissionStatus == .restricted {
                         Button("Open System Settings", action: onOpenSystemSettings)
-                            .controlSize(.small)
                     }
                 }
                 .padding(10)
@@ -365,16 +357,13 @@ private struct SummaryTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.caption2)
                 .foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 Circle()
                     .fill(tint)
                     .frame(width: 7, height: 7)
                 Text(value)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fontWeight(.semibold)
             }
         }
         .padding(.horizontal, 10)
@@ -390,8 +379,8 @@ private struct StatusPill: View {
 
     var body: some View {
         Text(text)
-            .font(.caption.weight(.medium))
-            .lineLimit(1)
+            .fontWeight(.medium)
+            .multilineTextAlignment(.center)
             .foregroundStyle(tint)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
@@ -466,11 +455,10 @@ private struct HardwareIdentityCard: View {
             if let issues = snapshot.discoverySummary?.issues, !issues.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("IOKit Discovery Issues")
-                        .font(.caption.weight(.semibold))
+                        .fontWeight(.semibold)
                         .foregroundStyle(.orange)
                     ForEach(issues) { issue in
                         Text("IF \(issue.vcInterfaceNumber): \(DiagnosticReportSanitizer.sanitize(issue.reason, sensitiveTokens: tokens))")
-                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -495,14 +483,12 @@ private struct InfoGridRow: View {
     var body: some View {
         GridRow {
             Text(label)
-                .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: 140, alignment: .leading)
             Group {
                 if monospaced {
-                    Text(value).font(.caption.monospaced())
+                    Text(value).monospaced()
                 } else {
-                    Text(value).font(.caption)
+                    Text(value)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -510,11 +496,32 @@ private struct InfoGridRow: View {
     }
 }
 
+/// Keep columns aligned at any text size and scroll only the table when it no longer fits.
+private struct DiagnosticsTable<Columns: View, Rows: View>: View {
+    @ViewBuilder let columns: () -> Columns
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                GridRow { columns() }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                rows()
+            }
+            .padding(8)
+            .textSelection(.enabled)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .background(Color.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
 // MARK: - UVC Capabilities & Values Card
 
 private struct UVCCapabilitiesCard: View {
     let snapshot: CameraDiagnosticsSnapshot
-    let isProbing: Bool
     @Binding var filter: DiagnosticsViewControlFilter
 
     var body: some View {
@@ -529,204 +536,116 @@ private struct UVCCapabilitiesCard: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .controlSize(.small)
-                .frame(width: 210)
+                .fixedSize()
             }
         ) {
             if let probe = snapshot.probeReport {
                 if probe.includedUnadvertisedControls {
                     Text("Deep probe enabled: unadvertised UVC selectors were also queried.")
-                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 // Auto-mode table
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Automatic Mode Controls")
-                        .font(.subheadline.weight(.semibold))
+                        .fontWeight(.semibold)
 
-                    VStack(spacing: 0) {
-                        HStack(spacing: 8) {
-                            Text("Auto Control").frame(maxWidth: .infinity, alignment: .leading)
-                            Text("Descriptor").frame(width: 90, alignment: .leading)
-                            Text("GET_INFO").frame(width: 110, alignment: .leading)
-                            Text("Current").frame(width: 120, alignment: .leading)
-                            Text("Status").frame(width: 135, alignment: .trailing)
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-
-                        Divider()
-
-                        ForEach(Array(probe.autoControls.enumerated()), id: \.element.id) { index, auto in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(auto.control.displayName)
-                                            .font(.caption.weight(.medium))
-                                        Text("\(auto.control.unitType.shortName) \(auto.control.selectorHex)")
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                                    Text(auto.advertisedInDescriptor ? "Advertised" : "Not Advertised")
-                                        .font(.caption2)
-                                        .foregroundStyle(auto.advertisedInDescriptor ? Color.primary : Color.secondary)
-                                        .frame(width: 90, alignment: .leading)
-
-                                    Text(auto.infoCapabilities?.summary ?? (auto.infoError != nil ? "Failed" : "—"))
-                                        .font(.caption2)
-                                        .foregroundStyle(auto.infoError != nil ? Color.orange : Color.secondary)
-                                        .lineLimit(1)
-                                        .frame(width: 110, alignment: .leading)
-
-                                    Text(auto.currentValueDescription ?? "—")
-                                        .font(.caption.monospacedDigit())
-                                        .frame(width: 120, alignment: .leading)
-
-                                    StatusPill(
-                                        text: auto.statusLabel,
-                                        tint: auto.isSupported ? .green : (auto.advertisedInDescriptor ? .orange : .secondary)
-                                    )
-                                    .frame(width: 135, alignment: .trailing)
-                                }
-
-                                if !auto.supportedModeNames.isEmpty {
-                                    Text("Supported modes: \(auto.supportedModeNames.joined(separator: ", "))")
-                                        .font(.caption2)
+                    DiagnosticsTable {
+                        Text("Auto Control")
+                        Text("Descriptor")
+                        Text("GET_INFO")
+                        Text("Current")
+                        Text("Status")
+                    } rows: {
+                        ForEach(probe.autoControls) { auto in
+                            GridRow {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(auto.control.displayName).fontWeight(.medium)
+                                    Text("\(auto.control.unitType.shortName) \(auto.control.selectorHex)")
+                                        .monospaced()
                                         .foregroundStyle(.secondary)
                                 }
-                                if let error = auto.currentError {
-                                    Text("GET_CUR error: \(error)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.red)
-                                }
+                                Text(auto.advertisedInDescriptor ? "Advertised" : "Not Advertised")
+                                    .foregroundStyle(auto.advertisedInDescriptor ? Color.primary : Color.secondary)
+                                Text(auto.infoCapabilities?.summary ?? (auto.infoError != nil ? "Failed" : "—"))
+                                    .foregroundStyle(auto.infoError != nil ? Color.orange : Color.secondary)
+                                Text(auto.currentValueDescription ?? "—").monospacedDigit()
+                                StatusPill(
+                                    text: auto.statusLabel,
+                                    tint: auto.isSupported ? .green : (auto.advertisedInDescriptor ? .orange : .secondary)
+                                )
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(index.isMultiple(of: 2) ? Color.clear : Color.primary.opacity(0.03))
+                            if !auto.supportedModeNames.isEmpty {
+                                Text("Supported modes: \(auto.supportedModeNames.joined(separator: ", "))")
+                                    .foregroundStyle(.secondary)
+                                    .gridCellUnsizedAxes(.horizontal)
+                            }
+                            if let error = auto.currentError {
+                                Text("GET_CUR error: \(error)")
+                                    .foregroundStyle(.red)
+                                    .gridCellUnsizedAxes(.horizontal)
+                            }
                         }
                     }
-                    .background(Color.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 6))
                 }
 
                 // Manual UVC controls table
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Manual UVC Controls (Hardware Values & Ranges)")
-                        .font(.subheadline.weight(.semibold))
+                        .fontWeight(.semibold)
 
                     let filtered = filteredControls(from: probe.controls)
                     if filtered.isEmpty {
                         Text("No controls match the selected filter.")
-                            .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 6)
                     } else {
-                        VStack(spacing: 0) {
-                            HStack(spacing: 6) {
-                                Text("Control").frame(maxWidth: .infinity, alignment: .leading)
-                                Text("Descriptor").frame(width: 82, alignment: .leading)
-                                Text("GET_INFO").frame(width: 88, alignment: .leading)
-                                Text("Current").frame(width: 56, alignment: .trailing)
-                                Text("Min").frame(width: 52, alignment: .trailing)
-                                Text("Max").frame(width: 52, alignment: .trailing)
-                                Text("Default").frame(width: 52, alignment: .trailing)
-                                Text("Step").frame(width: 42, alignment: .trailing)
-                                Text("Status").frame(width: 135, alignment: .trailing)
-                            }
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-
-                            Divider()
-
-                            ForEach(Array(filtered.enumerated()), id: \.element.id) { index, item in
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(item.control.displayName)
-                                                .font(.caption.weight(.medium))
-                                            Text("\(item.control.unitType.shortName) \(item.control.selectorHex) · \(item.control.dataFormatDescription)")
-                                                .font(.caption2.monospaced())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                                        Text(shortDescriptorLabel(item.descriptorStatus))
-                                            .font(.caption2)
-                                            .foregroundStyle(item.descriptorStatus == .advertised ? Color.primary : Color.secondary)
-                                            .frame(width: 82, alignment: .leading)
-
-                                        Text(item.infoCapabilities?.summary ?? (item.infoError != nil ? "Failed" : "—"))
-                                            .font(.caption2)
-                                            .foregroundStyle(item.infoError != nil ? Color.orange : Color.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
-                                            .frame(width: 88, alignment: .leading)
-
-                                        Text(formatInt(item.currentValue))
-                                            .font(.caption.monospacedDigit())
-                                            .frame(width: 56, alignment: .trailing)
-
-                                        Text(formatInt(item.minimum))
-                                            .font(.caption.monospacedDigit())
+                        DiagnosticsTable {
+                            Text("Control")
+                            Text("Descriptor")
+                            Text("GET_INFO")
+                            Text("Current").gridColumnAlignment(.trailing)
+                            Text("Min").gridColumnAlignment(.trailing)
+                            Text("Max").gridColumnAlignment(.trailing)
+                            Text("Default").gridColumnAlignment(.trailing)
+                            Text("Step").gridColumnAlignment(.trailing)
+                            Text("Status")
+                        } rows: {
+                            ForEach(filtered) { item in
+                                GridRow {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(item.control.displayName).fontWeight(.medium)
+                                        Text("\(item.control.unitType.shortName) \(item.control.selectorHex) · \(item.control.dataFormatDescription)")
+                                            .monospaced()
                                             .foregroundStyle(.secondary)
-                                            .frame(width: 52, alignment: .trailing)
-
-                                        Text(formatInt(item.maximum))
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 52, alignment: .trailing)
-
-                                        Text(formatInt(item.defaultValue))
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 52, alignment: .trailing)
-
-                                        Text(formatInt(item.resolution))
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 42, alignment: .trailing)
-
-                                        StatusPill(
-                                            text: item.statusLabel,
-                                            tint: controlStatusTint(item)
-                                        )
-                                        .frame(width: 135, alignment: .trailing)
                                     }
-
-                                    if !item.requestErrors.isEmpty {
-                                        let summary = item.requestErrors
-                                            .map { "\($0.requestCode): \($0.message)" }
-                                            .joined(separator: " · ")
-                                        Text(summary)
-                                            .font(.caption2)
-                                            .foregroundStyle(.red)
-                                    }
+                                    Text(shortDescriptorLabel(item.descriptorStatus))
+                                        .foregroundStyle(item.descriptorStatus == .advertised ? Color.primary : Color.secondary)
+                                    Text(item.infoCapabilities?.summary ?? (item.infoError != nil ? "Failed" : "—"))
+                                        .foregroundStyle(item.infoError != nil ? Color.orange : Color.secondary)
+                                    Text(formatInt(item.currentValue))
+                                    Text(formatInt(item.minimum)).foregroundStyle(.secondary)
+                                    Text(formatInt(item.maximum)).foregroundStyle(.secondary)
+                                    Text(formatInt(item.defaultValue)).foregroundStyle(.secondary)
+                                    Text(formatInt(item.resolution)).foregroundStyle(.secondary)
+                                    StatusPill(text: item.statusLabel, tint: controlStatusTint(item))
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .background(index.isMultiple(of: 2) ? Color.clear : Color.primary.opacity(0.03))
+                                .monospacedDigit()
+
+                                if !item.requestErrors.isEmpty {
+                                    let summary = item.requestErrors
+                                        .map { "\($0.requestCode): \($0.message)" }
+                                        .joined(separator: " · ")
+                                    Text(summary)
+                                        .foregroundStyle(.red)
+                                        .gridCellUnsizedAxes(.horizontal)
+                                }
                             }
                         }
-                        .background(Color.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 6))
-                        .textSelection(.enabled)
                     }
-                }
-            } else if isProbing {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Probing UVC controls…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             } else {
                 Text("No active USB UVC device is attached to this camera, so hardware controls cannot be probed.")
-                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
@@ -788,7 +707,6 @@ private struct VideoFormatsCard: View {
             systemImage: "film",
             trailing: {
                 Text("\(snapshot.videoFormats.count) format\(snapshot.videoFormats.count == 1 ? "" : "s")")
-                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
         ) {
@@ -796,53 +714,29 @@ private struct VideoFormatsCard: View {
                 Text(snapshot.permissionStatus.isAuthorized
                      ? "No video formats reported by AVFoundation for this camera."
                      : "Grant camera permission to inspect available video formats.")
-                    .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                VStack(spacing: 0) {
-                    HStack(spacing: 8) {
-                        Text("Resolution").frame(width: 120, alignment: .leading)
-                        Text("Pixel Format / Codec").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Frame Rates").frame(width: 110, alignment: .trailing)
-                        Text("Active").frame(width: 60, alignment: .trailing)
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-
-                    Divider()
-
-                    ForEach(Array(snapshot.videoFormats.enumerated()), id: \.element.id) { index, format in
-                        HStack(spacing: 8) {
-                            Text(format.resolutionString)
-                                .font(.caption.monospacedDigit())
-                                .frame(width: 120, alignment: .leading)
+                DiagnosticsTable {
+                    Text("Resolution")
+                    Text("Pixel Format / Codec")
+                    Text("Frame Rates").gridColumnAlignment(.trailing)
+                    Text("Active")
+                } rows: {
+                    ForEach(snapshot.videoFormats) { format in
+                        GridRow {
+                            Text(format.resolutionString).monospacedDigit()
                             Text(format.pixelFormatName)
-                                .font(.caption)
-                                .frame(maxWidth: .infinity, alignment: .leading)
                             Text(format.frameRateRangeString)
-                                .font(.caption.monospacedDigit())
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
-                                .frame(width: 110, alignment: .trailing)
-                            Group {
-                                if format.isActive {
-                                    StatusPill(text: "Active", tint: .blue)
-                                } else {
-                                    Text("—")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
-                                }
+                            if format.isActive {
+                                StatusPill(text: "Active", tint: .blue)
+                            } else {
+                                Text("—").foregroundStyle(.tertiary)
                             }
-                            .frame(width: 60, alignment: .trailing)
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(index.isMultiple(of: 2) ? Color.clear : Color.primary.opacity(0.03))
                     }
                 }
-                .background(Color.primary.opacity(0.02), in: RoundedRectangle(cornerRadius: 6))
-                .textSelection(.enabled)
             }
         }
     }
@@ -862,11 +756,9 @@ private struct FailedRequestsCard: View {
             trailing: {
                 HStack(spacing: 8) {
                     Text("\(snapshot.allFailedRequests.count) recorded")
-                        .font(.caption)
                         .foregroundStyle(.secondary)
                     if canClearRuntimeLog {
                         Button("Clear Runtime Log", action: onClearRuntimeLog)
-                            .controlSize(.small)
                     }
                 }
             }
@@ -877,7 +769,6 @@ private struct FailedRequestsCard: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                     Text("No failed UVC control requests recorded for this camera.")
-                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             } else {
@@ -890,25 +781,24 @@ private struct FailedRequestsCard: View {
                                     tint: failure.source == .diagnosticProbe ? .orange : .red
                                 )
                                 Text(failure.controlName)
-                                    .font(.caption.weight(.semibold))
+                                    .fontWeight(.semibold)
                                 Text(failure.requestCode)
-                                    .font(.caption2.monospaced())
+                                    .monospaced()
                                     .foregroundStyle(.secondary)
                                 if let value = failure.attemptedValue {
                                     Text("value=\(value)")
-                                        .font(.caption2.monospacedDigit())
+                                        .monospacedDigit()
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Text(failure.timestamp, format: .dateTime.hour().minute().second())
-                                    .font(.caption2.monospacedDigit())
+                                    .monospacedDigit()
                                     .foregroundStyle(.secondary)
                             }
                             Text(DiagnosticReportSanitizer.sanitize(
                                 failure.errorDescription,
                                 sensitiveTokens: snapshot.sensitiveIdentifiers
                             ))
-                            .font(.caption)
                             .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 8)
@@ -937,28 +827,34 @@ private struct CompatibilityExportCard: View {
             title: "Compatibility Center & Issue Reporting",
             systemImage: "doc.text.magnifyingglass",
             trailing: {
-                HStack(spacing: 8) {
+                let copyButtons = HStack(spacing: 8) {
                     Button("Copy Table Row", action: onCopyRow)
-                        .controlSize(.small)
                     Button("Copy Full Report", action: onCopyReport)
-                        .controlSize(.small)
-                    Button("Export Diagnostic Report", action: onExportReport)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                }
+                let exportButton = Button("Export Diagnostic Report", action: onExportReport)
+                    .buttonStyle(AppButtonStyle(prominent: true))
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        copyButtons
+                        exportButton
+                    }
+                    VStack(alignment: .leading) {
+                        copyButtons
+                        exportButton
+                    }
                 }
             }
         ) {
             Text("Share sanitized diagnostic reports in GitHub Issues or contribute your webcam's compatibility entry to docs/COMPATIBILITY.md. Serial numbers, raw device unique IDs, user paths, and camera images are always excluded.")
-                .font(.caption)
                 .foregroundStyle(.secondary)
 
             let row = DiagnosticReportGenerator.compatibilityMarkdownRow(for: snapshot)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Compatibility Table Row")
-                    .font(.caption.weight(.semibold))
+                    .fontWeight(.semibold)
                 ScrollView(.horizontal) {
                     Text(row)
-                        .font(.caption2.monospaced())
+                        .monospaced()
                         .textSelection(.enabled)
                         .padding(8)
                 }
@@ -969,7 +865,7 @@ private struct CompatibilityExportCard: View {
                 let reportText = DiagnosticReportGenerator.markdownReport(for: snapshot)
                 ScrollView {
                     Text(reportText)
-                        .font(.caption2.monospaced())
+                        .monospaced()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .padding(10)
@@ -978,7 +874,7 @@ private struct CompatibilityExportCard: View {
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
                 .padding(.top, 6)
             }
-            .font(.caption.weight(.medium))
+            .fontWeight(.medium)
         }
     }
 }

@@ -4,7 +4,7 @@ This document tracks tested USB UVC cameras with **MacWebcamController** on macO
 
 ## How to Contribute Your Camera
 
-1. Open **MacWebcamController** and open **Camera Diagnostics & Compatibility** (`⇧⌘D`, the stethoscope icon in the menu bar popover / main window, or via the menu bar right-click menu).
+1. Open **Settings** in MacWebcamController, then click **Open Diagnostics…** or press `⇧⌘D`.
 2. Select your camera and click **Refresh** (optionally enable **Deep Probe** if your camera hides controls from its USB descriptor).
 3. Click **Copy Table Row** to copy a pre-formatted row for the table below, or click **Export Diagnostic Report** to save a sanitized Markdown report for a GitHub Issue or Pull Request.
 

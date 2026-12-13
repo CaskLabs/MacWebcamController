@@ -3,7 +3,7 @@ import SwiftUI
 struct MainWindowView: View {
     @Environment(CameraManager.self) private var cameraManager
     @Environment(CameraViewModel.self) private var viewModel
-    var openDiagnostics: () -> Void = {}
+    let openDiagnostics: () -> Void
 
     private let defaultPreviewHeight: CGFloat = 240
     private let minimumSettingsWidth: CGFloat = 900
@@ -15,7 +15,7 @@ struct MainWindowView: View {
                 HStack {
                     if viewModel.showingSettings {
                         Text("Settings")
-                            .font(.headline)
+                            .fontWeight(.semibold)
                     } else {
                         CameraPickerView()
                         if viewModel.hasSupportedControls {
@@ -26,13 +26,6 @@ struct MainWindowView: View {
                         }
                     }
                     Spacer()
-                    Button {
-                        openDiagnostics()
-                    } label: {
-                        Image(systemName: "stethoscope")
-                    }
-                    .help("Camera Diagnostics & Compatibility")
-                    .keyboardShortcut("d", modifiers: [.command, .shift])
                     Button {
                         withAnimation { viewModel.showingSettings.toggle() }
                     } label: {
@@ -48,7 +41,6 @@ struct MainWindowView: View {
 
                 if let error = viewModel.errorMessage {
                     Text(error)
-                        .font(.caption)
                         .foregroundStyle(.red)
                         .padding(8)
                         .frame(maxWidth: .infinity)
@@ -95,14 +87,9 @@ struct MainWindowView: View {
                                     !viewModel.focusAutoSupported {
                                     Text("Image controls are unavailable for this camera.")
                                         .foregroundStyle(.secondary)
-                                    HStack(spacing: 8) {
-                                        if viewModel.selectedCamera?.uvcDevice != nil {
-                                            Button("Retry Loading Controls") {
-                                                viewModel.reloadControls()
-                                            }
-                                        }
-                                        Button("Open Camera Diagnostics") {
-                                            openDiagnostics()
+                                    if viewModel.selectedCamera?.uvcDevice != nil {
+                                        Button("Retry Loading Controls") {
+                                            viewModel.reloadControls()
                                         }
                                     }
                                 }
@@ -166,7 +153,7 @@ private struct CollapsibleSection<Trailing: View, Content: View>: View {
             } label: {
                 HStack {
                     Text(title)
-                        .font(.headline)
+                        .fontWeight(.semibold)
                     Spacer()
                     trailing
                     Image(systemName: "chevron.down")
@@ -402,7 +389,6 @@ private struct PresetsSection: View {
 
                 if viewModel.presets.isEmpty && !showingNameField {
                     Text("No saved presets.")
-                        .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
                     PresetList(

@@ -190,31 +190,44 @@ enum UVCControlProber {
     }
 
     /// Performs a complete diagnostic probe of all UVC controls and auto modes on `device`.
-    /// Must be called on a background serial queue (such as the UVC I/O queue).
     static func probeDevice(
         _ device: any CameraControlling,
         cameraID: String = "",
         includeUnadvertised: Bool = false,
         now: Date = Date()
     ) -> DeviceProbeReport {
+        probeDevice(device, cameraID: cameraID, includeUnadvertised: includeUnadvertised,
+                    now: now, checkCancellation: {})
+    }
+
+    /// Check cancellation between synchronous transfers, outside the error handlers so
+    /// a cancelled probe stops immediately and never reports a spurious USB failure.
+    static func probeDevice(
+        _ device: any CameraControlling,
+        cameraID: String = "",
+        includeUnadvertised: Bool = false,
+        now: Date = Date(),
+        checkCancellation: () throws -> Void
+    ) rethrows -> DeviceProbeReport {
         var failures: [FailedControlRequest] = []
 
         // 1. Probe auto-mode controls first so manual controls can reflect live auto state.
-        let autoResults = UVCAutoControl.allCases.map { autoControl in
-            probeAutoControl(
+        let autoResults = try UVCAutoControl.allCases.map { autoControl in
+            try probeAutoControl(
                 autoControl,
                 on: device,
                 cameraID: cameraID,
                 now: now,
-                failures: &failures
+                failures: &failures,
+                checkCancellation: checkCancellation
             )
         }
         let autoByControl = Dictionary(uniqueKeysWithValues: autoResults.map { ($0.control, $0) })
 
         // 2. Probe all manual UVC controls.
         let bothMasksEmpty = device.supportedPUControls == 0 && device.supportedCTControls == 0
-        let controlResults = UVCControl.allCases.map { control in
-            probeManualControl(
+        let controlResults = try UVCControl.allCases.map { control in
+            try probeManualControl(
                 control,
                 on: device,
                 cameraID: cameraID,
@@ -222,7 +235,8 @@ enum UVCControlProber {
                 includeUnadvertised: includeUnadvertised,
                 autoByControl: autoByControl,
                 now: now,
-                failures: &failures
+                failures: &failures,
+                checkCancellation: checkCancellation
             )
         }
 
@@ -262,8 +276,9 @@ enum UVCControlProber {
         on device: any CameraControlling,
         cameraID: String,
         now: Date,
-        failures: inout [FailedControlRequest]
-    ) -> AutoControlProbeResult {
+        failures: inout [FailedControlRequest],
+        checkCancellation: () throws -> Void
+    ) rethrows -> AutoControlProbeResult {
         let unitPresent = autoControl.unitType == .processingUnit
             ? device.processingUnitID != 0
             : device.cameraTerminalID != 0
@@ -294,6 +309,7 @@ enum UVCControlProber {
 
         var infoCapabilities: UVCInfoCapabilities?
         var infoError: String?
+        try checkCancellation()
         do {
             infoCapabilities = try device.getInfo(for: autoControl)
         } catch {
@@ -318,6 +334,7 @@ enum UVCControlProber {
         var supportedModeNames: [String] = []
         var currentError: String?
 
+        try checkCancellation()
         switch autoControl {
         case .autoExposure:
             do {
@@ -329,6 +346,7 @@ enum UVCControlProber {
                 currentError = error.localizedDescription
             }
             if advertised || rawCurrentValue != nil {
+                try checkCancellation()
                 let bitmask = device.getAutoExposureSupportedModes()
                 if bitmask != 0 {
                     supportedModesBitmask = bitmask
@@ -394,8 +412,9 @@ enum UVCControlProber {
         includeUnadvertised: Bool,
         autoByControl: [UVCAutoControl: AutoControlProbeResult],
         now: Date,
-        failures: inout [FailedControlRequest]
-    ) -> ControlProbeResult {
+        failures: inout [FailedControlRequest],
+        checkCancellation: () throws -> Void
+    ) rethrows -> ControlProbeResult {
         let unitPresent = control.unitType == .processingUnit
             ? device.processingUnitID != 0
             : device.cameraTerminalID != 0
@@ -437,6 +456,7 @@ enum UVCControlProber {
 
         var infoCapabilities: UVCInfoCapabilities?
         var infoError: String?
+        try checkCancellation()
         do {
             infoCapabilities = try device.getInfo(for: control)
         } catch {
@@ -445,6 +465,7 @@ enum UVCControlProber {
 
         var currentValue: Int?
         var currentError: String?
+        try checkCancellation()
         do {
             currentValue = try device.getValue(for: control, request: .getCurrent)
         } catch {
@@ -463,24 +484,28 @@ enum UVCControlProber {
         // For unadvertised deep probes, only query min/max/def/res if GET_INFO or GET_CUR succeeded.
         let shouldQueryRange = descriptorStatus != .notAdvertised || currentValue != nil || infoCapabilities != nil
         if shouldQueryRange {
+            try checkCancellation()
             do {
                 minimum = try device.getValue(for: control, request: .getMinimum)
             } catch {
                 minimumError = error.localizedDescription
             }
 
+            try checkCancellation()
             do {
                 maximum = try device.getValue(for: control, request: .getMaximum)
             } catch {
                 maximumError = error.localizedDescription
             }
 
+            try checkCancellation()
             do {
                 defaultValue = try device.getValue(for: control, request: .getDefault)
             } catch {
                 defaultError = error.localizedDescription
             }
 
+            try checkCancellation()
             do {
                 resolution = try device.getValue(for: control, request: .getResolution)
             } catch {

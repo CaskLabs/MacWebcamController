@@ -8,70 +8,70 @@ import UniformTypeIdentifiers
 @Observable
 @MainActor
 final class CameraDiagnosticsViewModel {
-    var inspectedCameraID: String?
-    var includeUnadvertisedControls: Bool = false
-    private(set) var isProbing: Bool = false
-    private(set) var snapshot: CameraDiagnosticsSnapshot?
+    private let cameraViewModel: CameraViewModel
+    private var activeProbeToken: DiagnosticsProbeToken?
+    private var hardwareSnapshot: CameraDiagnosticsSnapshot?
+    private(set) var inspectedCameraID: String?
+    var includeUnadvertisedControls = false
     private(set) var statusMessage: String?
-    private(set) var statusIsError: Bool = false
+    private(set) var statusIsError = false
 
-    @ObservationIgnored private var activeProbeToken: DiagnosticsProbeToken?
     @ObservationIgnored private var statusDismissTask: Task<Void, Never>?
+
+    init(cameraViewModel: CameraViewModel) {
+        self.cameraViewModel = cameraViewModel
+    }
+
+    var isProbing: Bool { activeProbeToken != nil }
+
+    /// The hardware reading is fixed, but the per-camera log can change even during a probe.
+    var snapshot: CameraDiagnosticsSnapshot? {
+        guard var result = hardwareSnapshot else { return nil }
+        if let inspectedCameraID {
+            result.runtimeFailedRequests = cameraViewModel.failedRequests(for: inspectedCameraID)
+        }
+        return result
+    }
+
+    func clearRuntimeFailures() {
+        guard let inspectedCameraID else { return }
+        cameraViewModel.clearFailedControlRequests(for: inspectedCameraID)
+    }
 
     // MARK: - Refresh & Probing
 
-    /// Refreshes permission state, live AVFoundation video formats, runtime failure logs,
-    /// and executes a live UVC hardware probe on the shared serial UVC I/O queue.
-    func refresh(
-        cameraManager: CameraManager,
-        cameraViewModel: CameraViewModel,
-        preferredCameraID: String? = nil
-    ) {
+    func refresh(cameraManager: CameraManager, preferredCameraID: String? = nil) {
         cameraManager.checkPermissionState()
 
         let cameras = cameraManager.cameras
-        let resolvedCamera: CameraInfo?
-        if let preferredCameraID,
-           let matched = cameras.first(where: { $0.id == preferredCameraID }) {
-            resolvedCamera = matched
-        } else if let currentID = inspectedCameraID,
-                  let matched = cameras.first(where: { $0.id == currentID }) {
-            resolvedCamera = matched
-        } else if let selected = cameraViewModel.selectedCamera {
-            resolvedCamera = cameras.first(where: { $0.id == selected.id }) ?? selected
-        } else {
-            resolvedCamera = cameras.first
-        }
-
-        let avDiagnostics = resolvedCamera.flatMap { cameraManager.inspectLiveAVMetadata(for: $0.id) }
-        let runtimeFailures = resolvedCamera.map { cameraViewModel.failedRequests(for: $0.id) } ?? []
+        let preferredIDs = [preferredCameraID, inspectedCameraID, cameraViewModel.selectedCameraID]
+        let camera = preferredIDs.compactMap { $0 }.lazy.compactMap { id in
+            cameras.first { $0.id == id }
+        }.first ?? cameras.first
 
         runDiagnostics(
-            camera: resolvedCamera,
+            camera: camera,
             permissionStatus: CameraPermissionStatus(avStatus: cameraManager.authorizationStatus),
             discoverySummary: cameraManager.lastDiscoverySummary,
-            avDiagnostics: avDiagnostics,
-            runtimeFailedRequests: runtimeFailures,
-            runOnIOQueue: { work in
-                cameraViewModel.runOnIOQueue(work)
-            }
+            avDiagnostics: camera.flatMap { cameraManager.inspectLiveAVMetadata(for: $0.id) }
         )
     }
 
-    /// Runs a deterministic diagnostics capture and optional asynchronous UVC hardware probe.
-    /// Designed so unit tests can drive it directly without real AVFoundation or IOKit hardware.
+    func cancelProbe() {
+        activeProbeToken?.cancel()
+        activeProbeToken = nil
+        hardwareSnapshot = nil
+        dismissStatus()
+    }
+
     func runDiagnostics(
         camera: CameraInfo?,
         permissionStatus: CameraPermissionStatus,
         discoverySummary: UVCDiscoverySummary?,
-        avDiagnostics: CameraAVDiagnostics?,
-        runtimeFailedRequests: [FailedControlRequest],
-        runOnIOQueue: (@escaping @Sendable () -> Void) -> Void
+        avDiagnostics: CameraAVDiagnostics?
     ) {
-        activeProbeToken?.cancel()
-        let token = DiagnosticsProbeToken()
-        activeProbeToken = token
-
+        // Invalidate all report actions before changing the camera shown in the picker.
+        cancelProbe()
         inspectedCameraID = camera?.id
 
         let effectiveAVDiagnostics: CameraAVDiagnostics?
@@ -88,129 +88,61 @@ final class CameraDiagnosticsViewModel {
             effectiveAVDiagnostics = nil
         }
 
-        let sensitiveIdentifiers = DiagnosticReportSanitizer.collectSensitiveIdentifiers(
+        let device = camera?.uvcDevice
+        let metadata = device.map(UVCHardwareMetadata.init(from:))
+        let summary = if let camera {
+            discoverySummary?.forCamera(at: camera.locationID)
+        } else {
+            discoverySummary
+        }
+        let identifiers = DiagnosticReportSanitizer.collectSensitiveIdentifiers(
             cameraID: camera?.id,
-            deviceTokens: camera?.uvcDevice?.sensitiveIdentifiersForRedaction ?? []
+            deviceTokens: device?.sensitiveIdentifiersForRedaction ?? []
         )
 
-        guard let camera else {
-            isProbing = false
-            snapshot = CameraDiagnosticsSnapshot(
+        @Sendable func capture(_ report: UVCControlProber.DeviceProbeReport?) -> CameraDiagnosticsSnapshot {
+            CameraDiagnosticsSnapshot(
                 generatedAt: Date(),
                 permissionStatus: permissionStatus,
-                cameraName: nil,
-                manufacturer: nil,
-                modelID: nil,
-                vendorID: 0,
-                productID: 0,
-                deviceTypeName: nil,
-                transportTypeName: nil,
-                usbConnectionStatus: .disconnected,
-                uvcMetadata: nil,
-                probeReport: nil,
-                avDiagnostics: nil,
-                discoverySummary: discoverySummary,
-                runtimeFailedRequests: runtimeFailedRequests,
-                sensitiveIdentifiers: sensitiveIdentifiers
-            )
-            return
-        }
-
-        guard let device = camera.uvcDevice else {
-            isProbing = false
-            snapshot = CameraDiagnosticsSnapshot(
-                generatedAt: Date(),
-                permissionStatus: permissionStatus,
-                cameraName: camera.name,
-                manufacturer: camera.resolvedManufacturer,
-                modelID: camera.modelID.isEmpty ? nil : camera.modelID,
-                vendorID: camera.resolvedVendorID,
-                productID: camera.resolvedProductID,
-                deviceTypeName: camera.deviceTypeName,
-                transportTypeName: camera.transportTypeName,
-                usbConnectionStatus: camera.usbConnectionStatus,
-                uvcMetadata: nil,
-                probeReport: nil,
+                cameraName: camera?.name,
+                manufacturer: camera?.resolvedManufacturer,
+                modelID: camera?.modelID.isEmpty == false ? camera?.modelID : nil,
+                vendorID: camera?.resolvedVendorID ?? 0,
+                productID: camera?.resolvedProductID ?? 0,
+                deviceTypeName: camera?.deviceTypeName,
+                transportTypeName: camera?.transportTypeName,
+                usbConnectionStatus: camera?.usbConnectionStatus ?? .disconnected,
+                uvcMetadata: metadata,
+                probeReport: report,
                 avDiagnostics: effectiveAVDiagnostics,
-                discoverySummary: discoverySummary,
-                runtimeFailedRequests: runtimeFailedRequests,
-                sensitiveIdentifiers: sensitiveIdentifiers
+                discoverySummary: summary,
+                runtimeFailedRequests: [],
+                sensitiveIdentifiers: identifiers
             )
+        }
+
+        guard let camera, let device else {
+            hardwareSnapshot = capture(nil)
             return
         }
 
-        let uvcMetadata = UVCHardwareMetadata(from: device)
+        let token = DiagnosticsProbeToken()
+        activeProbeToken = token
         let includeUnadvertised = includeUnadvertisedControls
-        let cameraID = camera.id
-        let cameraName = camera.name
-        let manufacturer = camera.resolvedManufacturer
-        let modelID = camera.modelID.isEmpty ? nil : camera.modelID
-        let vendorID = camera.resolvedVendorID
-        let productID = camera.resolvedProductID
-        let deviceTypeName = camera.deviceTypeName
-        let transportTypeName = camera.transportTypeName
-        let usbConnectionStatus = camera.usbConnectionStatus
-
-        isProbing = true
-        runOnIOQueue { [weak self] in
-            guard !token.isCancelled else { return }
-            let probeReport = UVCControlProber.probeDevice(
+        cameraViewModel.runOnIOQueue { [weak self] in
+            guard let report = try? UVCControlProber.probeDevice(
                 device,
-                cameraID: cameraID,
-                includeUnadvertised: includeUnadvertised
-            )
-            guard !token.isCancelled else { return }
-
-            let builtSnapshot = CameraDiagnosticsSnapshot(
-                generatedAt: Date(),
-                permissionStatus: permissionStatus,
-                cameraName: cameraName,
-                manufacturer: manufacturer,
-                modelID: modelID,
-                vendorID: vendorID,
-                productID: productID,
-                deviceTypeName: deviceTypeName,
-                transportTypeName: transportTypeName,
-                usbConnectionStatus: usbConnectionStatus,
-                uvcMetadata: uvcMetadata,
-                probeReport: probeReport,
-                avDiagnostics: effectiveAVDiagnostics,
-                discoverySummary: discoverySummary,
-                runtimeFailedRequests: runtimeFailedRequests,
-                sensitiveIdentifiers: sensitiveIdentifiers
-            )
+                cameraID: camera.id,
+                includeUnadvertised: includeUnadvertised,
+                checkCancellation: token.checkCancellation
+            ) else { return }
 
             Task { @MainActor [weak self] in
-                guard let self, !token.isCancelled, self.activeProbeToken === token else { return }
-                self.snapshot = builtSnapshot
-                self.isProbing = false
+                guard let self, self.activeProbeToken === token else { return }
+                self.hardwareSnapshot = capture(report)
+                self.activeProbeToken = nil
             }
         }
-    }
-
-    /// Updates runtime failed control requests in the displayed snapshot without re-probing USB.
-    func syncRuntimeFailures(from cameraViewModel: CameraViewModel) {
-        guard let current = snapshot else { return }
-        let updatedFailures = inspectedCameraID.map { cameraViewModel.failedRequests(for: $0) } ?? []
-        guard updatedFailures != current.runtimeFailedRequests else { return }
-        snapshot = CameraDiagnosticsSnapshot(
-            generatedAt: current.generatedAt,
-            permissionStatus: current.permissionStatus,
-            cameraName: current.cameraName,
-            manufacturer: current.manufacturer,
-            modelID: current.modelID,
-            vendorID: current.vendorID,
-            productID: current.productID,
-            deviceTypeName: current.deviceTypeName,
-            transportTypeName: current.transportTypeName,
-            usbConnectionStatus: current.usbConnectionStatus,
-            uvcMetadata: current.uvcMetadata,
-            probeReport: current.probeReport,
-            avDiagnostics: current.avDiagnostics,
-            discoverySummary: current.discoverySummary,
-            runtimeFailedRequests: updatedFailures,
-            sensitiveIdentifiers: current.sensitiveIdentifiers
-        )
     }
 
     // MARK: - Report Generation & Export
@@ -227,7 +159,6 @@ final class CameraDiagnosticsViewModel {
 
     func exportDiagnosticReport(environment: SystemEnvironmentInfo = .current()) {
         guard let snapshot else { return }
-        let markdown = DiagnosticReportGenerator.markdownReport(for: snapshot, environment: environment)
         let filename = DiagnosticReportGenerator.suggestedFilename(for: snapshot)
 
         let panel = NSSavePanel()
@@ -245,7 +176,12 @@ final class CameraDiagnosticsViewModel {
         panel.allowedContentTypes = contentTypes
 
         guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
-
+        // Hot-plug events can change the selected camera while the save panel is open.
+        guard let current = self.snapshot, current.generatedAt == snapshot.generatedAt else {
+            showStatus("The camera diagnostics changed. Please export the current report again.", isError: true)
+            return
+        }
+        let markdown = DiagnosticReportGenerator.markdownReport(for: current, environment: environment)
         do {
             try markdown.write(to: destinationURL, atomically: true, encoding: .utf8)
             showStatus("Exported sanitized report to \(destinationURL.lastPathComponent).", isError: false)
@@ -295,8 +231,8 @@ private final class DiagnosticsProbeToken: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 
-    var isCancelled: Bool {
-        lock.withLock { cancelled }
+    func checkCancellation() throws {
+        if lock.withLock({ cancelled }) { throw CancellationError() }
     }
 
     func cancel() {

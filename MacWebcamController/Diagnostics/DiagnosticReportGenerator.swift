@@ -13,57 +13,51 @@ enum DiagnosticReportSanitizer {
         cameraID: String?,
         deviceTokens: [String]
     ) -> [String] {
-        var tokens = deviceTokens
+        (deviceTokens + [cameraID].compactMap { $0 })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { $0.count >= 3 }
-
-        if let rawID = cameraID?.trimmingCharacters(in: .whitespacesAndNewlines),
-           rawID.count >= 8,
-           rawID.unicodeScalars.contains(where: { CharacterSet.decimalDigits.contains($0) }) {
-            tokens.append(rawID)
-        }
-
-        return tokens
+            .filter { !$0.isEmpty }
     }
 
-    /// Sanitizes arbitrary free text by removing known sensitive identifiers,
-    /// common serial-number key/value fragments, UUIDs, and macOS user home paths.
+    // Group 1 is the part to remove. Compile the fixed patterns once for all report cells.
+    private static let patterns = [
+        #"/Users/([^/\s"'\x60]+)"#,
+        #"(?i)\b(?:serial(?:[\s_-]?number)?|s/n|sn)\s*[:=]\s*([^\s,;|)"'\x60]+)"#,
+        #"(?i)\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b"#,
+        #"(\[REDACTED\])"#
+    ].map { try! NSRegularExpression(pattern: $0) }
+
+    /// Find all matches in the original text. A serial like "AB+CD EF" may overlap a
+    /// key/value match, and even a single-letter identifier must not alter a replacement.
     static func sanitize(_ text: String, sensitiveTokens: [String] = []) -> String {
         guard !text.isEmpty else { return text }
-        var result = text
-
-        // 1. Redact explicit sensitive tokens (longest first to prevent partial-match leftovers).
-        let cleanedTokens = sensitiveTokens
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { $0.count >= 3 }
-            .sorted { $0.count > $1.count }
-
-        for token in cleanedTokens {
-            result = replaceCaseInsensitive(in: result, target: token, with: redactedPlaceholder)
+        let source = text as NSString
+        let fullRange = NSRange(location: 0, length: source.length)
+        var redactions = IndexSet()
+        for pattern in patterns {
+            for match in pattern.matches(in: text, range: fullRange) {
+                let range = match.range(at: 1)
+                redactions.insert(integersIn: range.lowerBound..<range.upperBound)
+            }
         }
 
-        // 2. Redact macOS home directory paths (e.g. /Users/alice/... -> /Users/[REDACTED]/...).
-        result = redactRegex(
-            in: result,
-            pattern: #"(/Users/)([^/\s"'`]+)"#,
-            template: "$1\(redactedPlaceholder)"
-        )
+        for token in sensitiveTokens {
+            let literal = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !literal.isEmpty else { continue }
+            var remaining = fullRange
+            while remaining.length > 0 {
+                let match = source.range(of: literal, options: .caseInsensitive, range: remaining)
+                guard match.location != NSNotFound, match.length > 0 else { break }
+                redactions.insert(integersIn: match.lowerBound..<match.upperBound)
+                remaining = NSRange(location: NSMaxRange(match), length: source.length - NSMaxRange(match))
+            }
+        }
 
-        // 3. Redact explicit serial-number key/value fragments if any appear in model or error strings.
-        result = redactRegex(
-            in: result,
-            pattern: #"(?i)\b(serial(?:[\s_-]?number)?|s/n|sn)\s*[:=]\s*([A-Za-z0-9._-]{3,})"#,
-            template: "$1: \(redactedPlaceholder)"
-        )
-
-        // 4. Redact standard UUIDs (e.g. Continuity/virtual AVFoundation unique IDs).
-        result = redactRegex(
-            in: result,
-            pattern: #"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b"#,
-            template: redactedPlaceholder
-        )
-
-        return result
+        guard !redactions.isEmpty else { return text }
+        let result = NSMutableString(string: text)
+        for range in redactions.rangeView.reversed() {
+            result.replaceCharacters(in: NSRange(range), with: redactedPlaceholder)
+        }
+        return result as String
     }
 
     /// Escapes Markdown table cell delimiters and collapses newlines after sanitizing.
@@ -74,29 +68,6 @@ enum DiagnosticReportSanitizer {
             .replacingOccurrences(of: "|", with: "\\|")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? "—" : cleaned
-    }
-
-    private static func replaceCaseInsensitive(in text: String, target: String, with replacement: String) -> String {
-        guard !target.isEmpty else { return text }
-        var output = ""
-        var searchStart = text.startIndex
-        while let range = text.range(
-            of: target,
-            options: [.caseInsensitive],
-            range: searchStart..<text.endIndex
-        ) {
-            output += text[searchStart..<range.lowerBound]
-            output += replacement
-            searchStart = range.upperBound
-        }
-        output += text[searchStart..<text.endIndex]
-        return output
-    }
-
-    private static func redactRegex(in text: String, pattern: String, template: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
-        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
-        return regex.stringByReplacingMatches(in: text, options: [], range: fullRange, withTemplate: template)
     }
 }
 
@@ -139,8 +110,8 @@ enum DiagnosticReportGenerator {
         environment: SystemEnvironmentInfo = .current()
     ) -> String {
         let tokens = snapshot.sensitiveIdentifiers
-        let sanitize: (String) -> String = { DiagnosticReportSanitizer.sanitize($0, sensitiveTokens: tokens) }
-        let cell: (String) -> String = { DiagnosticReportSanitizer.markdownCell($0, sensitiveTokens: tokens) }
+        let deviceCell: (String) -> String = { DiagnosticReportSanitizer.markdownCell($0, sensitiveTokens: tokens) }
+        let cell: (String) -> String = { DiagnosticReportSanitizer.markdownCell($0) }
 
         var lines: [String] = []
         lines.append("# MacWebcamController Diagnostic Report")
@@ -166,20 +137,20 @@ enum DiagnosticReportGenerator {
         lines.append("")
         lines.append("| Field | Value |")
         lines.append("|---|---|")
-        lines.append("| Manufacturer | \(cell(snapshot.manufacturer ?? "Unknown")) |")
-        lines.append("| Model / Name | \(cell(snapshot.cameraName ?? "No Camera Selected")) |")
+        lines.append("| Manufacturer | \(deviceCell(snapshot.manufacturer ?? "Unknown")) |")
+        lines.append("| Model / Name | \(deviceCell(snapshot.cameraName ?? "No Camera Selected")) |")
         if let modelID = snapshot.modelID, !modelID.isEmpty {
-            lines.append("| Model ID | `\(cell(modelID))` |")
+            lines.append("| Model ID | `\(deviceCell(modelID))` |")
         }
         lines.append("| USB Vendor ID | \(formatUSBID(snapshot.vendorID)) |")
         lines.append("| USB Product ID | \(formatUSBID(snapshot.productID)) |")
         lines.append("| USB Connection Status | \(cell(snapshot.usbConnectionStatus.displayName)) |")
-        lines.append("| Status Details | \(cell(snapshot.usbConnectionStatus.detailMessage)) |")
+        lines.append("| Status Details | \(deviceCell(snapshot.usbConnectionStatus.detailMessage)) |")
         if let deviceType = snapshot.deviceTypeName {
-            lines.append("| Device Type | \(cell(deviceType)) |")
+            lines.append("| Device Type | \(deviceCell(deviceType)) |")
         }
         if let transport = snapshot.transportTypeName {
-            lines.append("| Transport | \(cell(transport)) |")
+            lines.append("| Transport | \(deviceCell(transport)) |")
         }
         if let uvc = snapshot.uvcMetadata {
             lines.append("| UVC Spec Version | \(uvc.uvcVersionString.map { "UVC \($0)" } ?? "Unknown") |")
@@ -199,9 +170,9 @@ enum DiagnosticReportGenerator {
             lines.append("| IOKit Discovery | \(discovery.vcInterfaceCount) VC interface(s), \(discovery.openedDeviceCount) opened |")
             if !discovery.issues.isEmpty {
                 let issueSummary = discovery.issues
-                    .map { "IF \($0.vcInterfaceNumber): \(sanitize($0.reason))" }
+                    .map { "IF \($0.vcInterfaceNumber): \($0.reason)" }
                     .joined(separator: "; ")
-                lines.append("| Discovery Issues | \(cell(issueSummary)) |")
+                lines.append("| Discovery Issues | \(deviceCell(issueSummary)) |")
             }
         }
         lines.append("")
@@ -222,7 +193,7 @@ enum DiagnosticReportGenerator {
                 if let caps = item.infoCapabilities {
                     infoText = caps.summary
                 } else if let infoError = item.infoError {
-                    infoText = "Error: \(sanitize(infoError))"
+                    infoText = "Error: \(infoError)"
                 } else {
                     infoText = "—"
                 }
@@ -231,11 +202,11 @@ enum DiagnosticReportGenerator {
                     notes = item.statusLabel
                 } else {
                     let errorList = item.requestErrors
-                        .map { "\($0.requestCode): \(sanitize($0.message))" }
+                        .map { "\($0.requestCode): \($0.message)" }
                         .joined(separator: "; ")
                     notes = "\(item.statusLabel) — \(errorList)"
                 }
-                lines.append("| \(cell(item.control.displayName)) | \(unitSelector) | \(item.descriptorStatus.displayName) | \(cell(infoText)) | \(formatOptInt(item.currentValue)) | \(formatOptInt(item.minimum)) | \(formatOptInt(item.maximum)) | \(formatOptInt(item.defaultValue)) | \(formatOptInt(item.resolution)) | \(cell(notes)) |")
+                lines.append("| \(cell(item.control.displayName)) | \(unitSelector) | \(item.descriptorStatus.displayName) | \(deviceCell(infoText)) | \(formatOptInt(item.currentValue)) | \(formatOptInt(item.minimum)) | \(formatOptInt(item.maximum)) | \(formatOptInt(item.defaultValue)) | \(formatOptInt(item.resolution)) | \(deviceCell(notes)) |")
             }
             lines.append("")
 
@@ -251,14 +222,14 @@ enum DiagnosticReportGenerator {
                 if let caps = auto.infoCapabilities {
                     infoText = caps.summary
                 } else if let err = auto.infoError {
-                    infoText = "Error: \(sanitize(err))"
+                    infoText = "Error: \(err)"
                 } else {
                     infoText = "—"
                 }
                 let currentText = auto.currentValueDescription ?? "—"
                 let modesText = auto.supportedModeNames.isEmpty ? "—" : auto.supportedModeNames.joined(separator: ", ")
-                let noteText = auto.currentError.map { "\(auto.statusLabel) — \(sanitize($0))" } ?? auto.statusLabel
-                lines.append("| \(cell(auto.control.displayName)) | \(unitSelector) | \(descriptorText) | \(cell(infoText)) | \(cell(currentText)) | \(cell(modesText)) | \(cell(noteText)) |")
+                let noteText = auto.currentError.map { "\(auto.statusLabel) — \($0)" } ?? auto.statusLabel
+                lines.append("| \(cell(auto.control.displayName)) | \(unitSelector) | \(descriptorText) | \(deviceCell(infoText)) | \(cell(currentText)) | \(cell(modesText)) | \(deviceCell(noteText)) |")
             }
             lines.append("")
         } else {
@@ -276,7 +247,7 @@ enum DiagnosticReportGenerator {
             lines.append("| Resolution | Pixel Format | Frame Rates |")
             lines.append("|---|---|---|")
             for format in formats {
-                lines.append("| \(format.asciiResolutionString) | \(cell(format.pixelFormatName)) | \(cell(format.frameRateRangeString)) |")
+                lines.append("| \(format.asciiResolutionString) | \(deviceCell(format.pixelFormatName)) | \(cell(format.frameRateRangeString)) |")
             }
         }
         lines.append("")
@@ -291,7 +262,7 @@ enum DiagnosticReportGenerator {
             lines.append("| Timestamp (UTC) | Source | Control | Request | Value | Error |")
             lines.append("|---|---|---|---|---:|---|")
             for failure in failures {
-                lines.append("| \(formatUTC(failure.timestamp)) | \(failure.source.rawValue) | \(cell(failure.controlName)) | `\(cell(failure.requestCode))` | \(formatOptInt(failure.attemptedValue)) | \(cell(failure.errorDescription)) |")
+                lines.append("| \(formatUTC(failure.timestamp)) | \(failure.source.rawValue) | \(deviceCell(failure.controlName)) | `\(deviceCell(failure.requestCode))` | \(formatOptInt(failure.attemptedValue)) | \(deviceCell(failure.errorDescription)) |")
             }
         }
         lines.append("")
@@ -315,10 +286,11 @@ enum DiagnosticReportGenerator {
         environment: SystemEnvironmentInfo = .current()
     ) -> String {
         let tokens = snapshot.sensitiveIdentifiers
-        let cell: (String) -> String = { DiagnosticReportSanitizer.markdownCell($0, sensitiveTokens: tokens) }
+        let deviceCell: (String) -> String = { DiagnosticReportSanitizer.markdownCell($0, sensitiveTokens: tokens) }
+        let cell: (String) -> String = { DiagnosticReportSanitizer.markdownCell($0) }
 
-        let manufacturer = cell(snapshot.manufacturer ?? "Unknown")
-        let model = cell(snapshot.cameraName ?? "Unknown")
+        let manufacturer = deviceCell(snapshot.manufacturer ?? "Unknown")
+        let model = deviceCell(snapshot.cameraName ?? "Unknown")
         let vidPid: String
         if let vid = snapshot.vendorIDHex, let pid = snapshot.productIDHex {
             vidPid = "`\(vid):\(pid)`"

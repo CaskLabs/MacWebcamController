@@ -20,7 +20,8 @@ enum AppearanceMode: String, CaseIterable {
 // MARK: - Settings View
 
 struct SettingsView: View {
-    var openDiagnostics: (() -> Void)? = nil
+    let openDiagnostics: () -> Void
+    @Environment(AppTextSize.self) private var textSize
     @AppStorage("appearanceMode") private var appearanceRaw: String = AppearanceMode.system.rawValue
     @AppStorage("showPreviewInMenuBar") private var showPreviewInMenuBar = false
     @State private var launchAtLogin: Bool = false
@@ -48,6 +49,23 @@ struct SettingsView: View {
                         )
                     }
                 }
+                HStack {
+                    Text("Text Size")
+                    Spacer()
+                    Button("Decrease Text Size", systemImage: "minus", action: textSize.decrease)
+                        .disabled(!textSize.canDecrease)
+                        .help("Decrease text size (⌘−)")
+                    Text("\(textSize.points) pt")
+                        .monospacedDigit()
+                        .accessibilityLabel("Text size, \(textSize.points) points")
+                    Button("Increase Text Size", systemImage: "plus", action: textSize.increase)
+                        .disabled(!textSize.canIncrease)
+                        .help("Increase text size (⌘+)")
+                    Button("Reset Text Size", systemImage: "arrow.counterclockwise", action: textSize.reset)
+                        .disabled(textSize.points == AppTextSize.defaultPoints)
+                        .help("Reset text size to \(AppTextSize.defaultPoints) pt (⌘0)")
+                }
+                .labelStyle(.iconOnly)
             }
 
             Section("General") {
@@ -59,18 +77,12 @@ struct SettingsView: View {
                     }
             }
 
-            if let openDiagnostics {
-                Section("Diagnostics & Compatibility") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Camera Diagnostics Center")
-                            Text("Inspect UVC capabilities, ranges, video formats, and export sanitized GitHub Issue reports.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Open Diagnostics…", action: openDiagnostics)
-                    }
+            Section("Diagnostics & Compatibility") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Inspect camera controls, video formats and USB status, or export a diagnostic report.")
+                        .foregroundStyle(.secondary)
+                    Button("Open Diagnostics…", systemImage: "stethoscope", action: openDiagnostics)
+                        .help("Open Camera Diagnostics (⇧⌘D)")
                 }
             }
         }
