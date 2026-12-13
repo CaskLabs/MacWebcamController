@@ -36,7 +36,7 @@ private struct PresetLabel: View {
             Text(preset.name).lineLimit(1)
             if model.activePresetID == preset.id {
                 if model.activePresetModified {
-                    Text("Modified").font(.caption).foregroundStyle(.secondary)
+                    Text("Modified").foregroundStyle(.secondary)
                 } else {
                     Image(systemName: "checkmark").accessibilityLabel("Active")
                 }
@@ -78,6 +78,7 @@ struct QuickPresets: View {
 
 struct PresetsSection: View {
     @Environment(CameraViewModel.self) private var model
+    @Environment(AppTextSize.self) private var textSize
     @State private var draft: CameraPreset?
     @State private var deleting: CameraPreset?
     @State private var fileError: String?
@@ -87,7 +88,7 @@ struct PresetsSection: View {
         VStack(spacing: 8) {
             HStack {
                 Button { expanded.toggle() } label: {
-                    Label("Presets", systemImage: expanded ? "chevron.down" : "chevron.right").font(.headline)
+                    Label("Presets", systemImage: expanded ? "chevron.down" : "chevron.right").fontWeight(.semibold)
                 }
                 .buttonStyle(.plain)
                 Spacer()
@@ -104,11 +105,11 @@ struct PresetsSection: View {
             }
             if model.presetSync.error != nil {
                 Button("Preset sync needs attention. Open Settings…") { model.showingSettings = true }
-                    .font(.caption).buttonStyle(.link)
+                    .buttonStyle(.link)
             }
             if expanded {
                 if model.presets.isEmpty {
-                    Text("Save current settings with +").foregroundStyle(.secondary).font(.callout)
+                    Text("Save current settings with +").foregroundStyle(.secondary)
                 }
                 ForEach(model.presets) { preset in
                     row(preset)
@@ -117,7 +118,7 @@ struct PresetsSection: View {
         }
         .padding()
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-        .sheet(item: $draft) { PresetEditor(draft: $0) }
+        .sheet(item: $draft) { PresetEditor(draft: $0).appTextSize(textSize) }
         .alert("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }
         ), presenting: deleting) { preset in
@@ -147,7 +148,7 @@ struct PresetsSection: View {
                 if model.unavailableShortcuts.contains(key) {
                     Image(systemName: "exclamationmark.triangle").help("Shortcut unavailable")
                 }
-                Text("⌃⌥⌘\(key)").font(.caption)
+                Text("⌃⌥⌘\(key)")
             }
             Button {
                 var copy = preset
@@ -252,7 +253,7 @@ struct PresetEditor: View {
 
     var body: some View {
         VStack {
-            Text(original == nil ? "New Preset" : "Edit Preset").font(.headline)
+            Text(original == nil ? "New Preset" : "Edit Preset").fontWeight(.semibold)
             Form {
                 Section {
                     TextField("Name", text: $draft.name)
@@ -303,7 +304,7 @@ struct PresetEditor: View {
                     }
                     if capture {
                         Text("Save captures the current values and auto modes for the selected controls.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }

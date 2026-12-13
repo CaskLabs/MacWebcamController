@@ -20,6 +20,8 @@ enum AppearanceMode: String, CaseIterable {
 // MARK: - Settings View
 
 struct SettingsView: View {
+    let openDiagnostics: () -> Void
+    @Environment(AppTextSize.self) private var textSize
     @Environment(CameraViewModel.self) private var model
     @AppStorage("appearanceMode") private var appearanceRaw: String = AppearanceMode.system.rawValue
     @AppStorage("showPreviewInMenuBar") private var showPreviewInMenuBar = false
@@ -48,6 +50,23 @@ struct SettingsView: View {
                         )
                     }
                 }
+                HStack {
+                    Text("Text Size")
+                    Spacer()
+                    Button("Decrease Text Size", systemImage: "minus", action: textSize.decrease)
+                        .disabled(!textSize.canDecrease)
+                        .help("Decrease text size (⌘−)")
+                    Text("\(textSize.points) pt")
+                        .monospacedDigit()
+                        .accessibilityLabel("Text size, \(textSize.points) points")
+                    Button("Increase Text Size", systemImage: "plus", action: textSize.increase)
+                        .disabled(!textSize.canIncrease)
+                        .help("Increase text size (⌘+)")
+                    Button("Reset Text Size", systemImage: "arrow.counterclockwise", action: textSize.reset)
+                        .disabled(textSize.points == AppTextSize.defaultPoints)
+                        .help("Reset text size to \(AppTextSize.defaultPoints) pt (⌘0)")
+                }
+                .labelStyle(.iconOnly)
             }
 
             Section("General") {
@@ -59,6 +78,15 @@ struct SettingsView: View {
                     }
             }
             PresetSyncSettings().id(model.selectedCameraID)
+
+            Section("Diagnostics & Compatibility") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Inspect camera controls, video formats and USB status, or export a diagnostic report.")
+                        .foregroundStyle(.secondary)
+                    Button("Open Diagnostics…", systemImage: "stethoscope", action: openDiagnostics)
+                        .help("Open Camera Diagnostics (⇧⌘D)")
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -113,7 +141,7 @@ private struct PresetSyncSettings: View {
                 Text(mode.wrappedValue
                      ? "Checks when presets or the shared file change, when you select this camera and when you return to the app."
                      : "After linking, presets sync only when you click Sync Now.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .foregroundStyle(.secondary)
                 if let link = sync.link {
                     LabeledContent("Shared file") {
                         Button(link.url.lastPathComponent) {
@@ -124,12 +152,15 @@ private struct PresetSyncSettings: View {
                         .help(link.url.path)
                     }
                     if sync.isSyncing {
-                        ProgressView("Syncing…").controlSize(.small)
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Syncing…")
+                        }
                     } else if let checked = link.lastChecked {
                         LabeledContent("Last file check", value: checked.formatted(date: .abbreviated, time: .standard))
                     }
                     if let error = sync.error {
-                        Text(error).font(.caption).foregroundStyle(.red)
+                        Text(error).foregroundStyle(.red)
                     }
                     HStack {
                         Button("Sync Now") { sync.refresh() }
@@ -140,11 +171,11 @@ private struct PresetSyncSettings: View {
                     .disabled(sync.isSyncing)
                 } else {
                     Text("Presets are local. Create a file in iCloud Drive and link it on your other Mac, or choose another shared folder.")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .foregroundStyle(.secondary)
                     PresetFileButtons(fileError: $fileError, sync: true, automatic: automatic)
                 }
                 if let fileError {
-                    Text(fileError).font(.caption).foregroundStyle(.red)
+                    Text(fileError).foregroundStyle(.red)
                 }
             } else {
                 Text("Select a camera to set up preset sync.").foregroundStyle(.secondary)

@@ -56,6 +56,23 @@ final class UVCDescriptorParserTests: XCTestCase {
         XCTAssertEqual(info.puControlsBitmask, 0x41)
     }
 
+    func testParsesHeaderBCDUVCVersion() {
+        var bytes: [UInt8] = [
+            9, 0x04, 0, 0, 0, 0x0E, 0x01, 0, 0,
+            12, 0x24, 0x01, 0x50, 0x01, 0x20, 0x00, 0, 0, 0, 0, 0 // VC_HEADER bcdUVC = 0x0150
+        ]
+        bytes += [16, 0x24, 0x02, 1, 0x01, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0x0A]
+
+        let info = UVCDescriptorParser.parse(configurationDescriptor: Data(bytes), targetVCInterface: 0)
+
+        XCTAssertTrue(info.hasConfigurationDescriptor)
+        XCTAssertEqual(info.bcdUVC, 0x0150)
+        XCTAssertEqual(info.uvcVersionString, "1.5")
+        XCTAssertEqual(UVCBCDFormatter.format(0x0110, trimTrailingMinorZero: true), "1.1")
+        XCTAssertEqual(UVCBCDFormatter.format(0x0151, trimTrailingMinorZero: true), "1.51")
+        XCTAssertEqual(UVCBCDFormatter.format(0x0317, trimTrailingMinorZero: false), "3.17")
+    }
+
     private func descriptorSet(
         interface: UInt8,
         terminalID: UInt8,

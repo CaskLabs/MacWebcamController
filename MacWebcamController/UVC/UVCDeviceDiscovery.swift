@@ -3,6 +3,49 @@ import IOKit
 import IOKit.usb
 import IOUSBHost
 
+/// Sanitized issue encountered while enumerating USB Video Control interfaces.
+struct UVCDiscoveryIssue: Sendable, Equatable, Identifiable {
+    let id: UUID
+    let vcInterfaceNumber: UInt8
+    let reason: String
+    /// Only device-open failures have a location. Zero means IOKit could not identify the port.
+    let openFailureLocationID: UInt32?
+
+    init(id: UUID = UUID(), vcInterfaceNumber: UInt8, reason: String, openFailureLocationID: UInt32? = nil) {
+        self.id = id
+        self.vcInterfaceNumber = vcInterfaceNumber
+        self.reason = reason
+        self.openFailureLocationID = openFailureLocationID
+    }
+}
+
+/// Summary of the most recent IOKit UVC discovery pass for diagnostics.
+struct UVCDiscoverySummary: Sendable, Equatable {
+    let vcInterfaceCount: Int
+    let openedDeviceCount: Int
+    let issues: [UVCDiscoveryIssue]
+
+    func openFailure(at locationID: UInt32?) -> UVCDiscoveryIssue? {
+        guard let locationID, locationID != 0 else { return nil }
+        return issues.first { $0.openFailureLocationID == locationID }
+    }
+
+    /// Keep scan-wide counts and errors, but never attach another device's failure to a report.
+    func forCamera(at locationID: UInt32) -> Self {
+        let relevant = issues.filter { issue in
+            guard let port = issue.openFailureLocationID else { return true }
+            return port != 0 && port == locationID
+        }
+        return Self(vcInterfaceCount: vcInterfaceCount, openedDeviceCount: openedDeviceCount, issues: relevant)
+    }
+}
+
+/// Result of a full UVC discovery scan including diagnostics metadata.
+struct UVCDiscoveryResult: Sendable {
+    let devices: [UVCDevice]
+    let summary: UVCDiscoverySummary
+}
+
 /// Discovers UVC-compliant USB cameras using IOKit matching and IOUSBHost.
 enum UVCDeviceDiscovery {
 
@@ -13,9 +56,12 @@ enum UVCDeviceDiscovery {
 
     private struct ParentDeviceMetadata {
         let name: String
+        let manufacturer: String?
         let locationID: UInt32
         let vendorID: UInt16
         let productID: UInt16
+        let bcdDevice: UInt16
+        let usbSpeed: USBSpeed?
         let serialNumber: String?
         let configData: Data?
     }
@@ -24,7 +70,14 @@ enum UVCDeviceDiscovery {
     /// Existing open `UVCDevice` handles matching the same IOKit registry entry and VC interface
     /// are reused to avoid tearing down and reopening unchanged USB connections.
     static func discoverDevices(reusing existing: [UVCDevice] = []) -> [UVCDevice] {
+        discoverDevicesWithDiagnostics(reusing: existing).devices
+    }
+
+    /// Finds all USB Video Control interfaces and returns both `UVCDevice` handles
+    /// and a sanitized discovery summary for the diagnostics center.
+    static func discoverDevicesWithDiagnostics(reusing existing: [UVCDevice] = []) -> UVCDiscoveryResult {
         var devices: [UVCDevice] = []
+        var issues: [UVCDiscoveryIssue] = []
         var reusableByKey: [ReuseKey: UVCDevice] = [:]
         reusableByKey.reserveCapacity(existing.count)
         for device in existing where device.registryEntryID != 0 {
@@ -53,7 +106,14 @@ enum UVCDeviceDiscovery {
             #if DEBUG
             print("[UVC Discovery] IOServiceGetMatchingServices failed: \(kr)")
             #endif
-            return devices
+            issues.append(UVCDiscoveryIssue(
+                vcInterfaceNumber: 0,
+                reason: "IOServiceGetMatchingServices failed (kern_return_t = \(kr))."
+            ))
+            return UVCDiscoveryResult(
+                devices: devices,
+                summary: UVCDiscoverySummary(vcInterfaceCount: 0, openedDeviceCount: 0, issues: issues)
+            )
         }
 
         defer { IOObjectRelease(iterator) }
@@ -65,7 +125,8 @@ enum UVCDeviceDiscovery {
             if let device = createOrReuseDevice(
                 from: service,
                 reusableByKey: &reusableByKey,
-                parentMetadataCache: &parentMetadataCache
+                parentMetadataCache: &parentMetadataCache,
+                issues: &issues
             ) {
                 devices.append(device)
             }
@@ -76,7 +137,14 @@ enum UVCDeviceDiscovery {
         #if DEBUG
         print("[UVC Discovery] Found \(count) VC interface(s), active \(devices.count) UVCDevice(s)")
         #endif
-        return devices
+        return UVCDiscoveryResult(
+            devices: devices,
+            summary: UVCDiscoverySummary(
+                vcInterfaceCount: count,
+                openedDeviceCount: devices.count,
+                issues: issues
+            )
+        )
     }
 
     // MARK: - Device Creation
@@ -84,7 +152,8 @@ enum UVCDeviceDiscovery {
     private static func createOrReuseDevice(
         from interfaceService: io_service_t,
         reusableByKey: inout [ReuseKey: UVCDevice],
-        parentMetadataCache: inout [UInt64: ParentDeviceMetadata]
+        parentMetadataCache: inout [UInt64: ParentDeviceMetadata],
+        issues: inout [UVCDiscoveryIssue]
     ) -> UVCDevice? {
         let vcInterfaceNumber = interfaceNumber(from: interfaceService)
 
@@ -93,6 +162,10 @@ enum UVCDeviceDiscovery {
             #if DEBUG
             print("[UVC Discovery]   Could not find parent device service")
             #endif
+            issues.append(UVCDiscoveryIssue(
+                vcInterfaceNumber: vcInterfaceNumber,
+                reason: "Could not locate parent USB device node in IOKit registry."
+            ))
             return nil
         }
         defer { IOObjectRelease(deviceService) }
@@ -121,6 +194,12 @@ enum UVCDeviceDiscovery {
             #if DEBUG
             print("[UVC Discovery]   IOUSBHostDevice (no capture) failed: \(error)")
             #endif
+            let location = registryInt(deviceService, key: kUSBDevicePropertyLocationID) ?? 0
+            issues.append(UVCDiscoveryIssue(
+                vcInterfaceNumber: vcInterfaceNumber,
+                reason: "Failed to open IOUSBHostDevice: \(error.localizedDescription)",
+                openFailureLocationID: UInt32(truncatingIfNeeded: location)
+            ))
             return nil
         }
 
@@ -133,9 +212,17 @@ enum UVCDeviceDiscovery {
             let name = (props?["USB Product Name"] as? String)
                 ?? (props?[kUSBProductString] as? String)
                 ?? "Unknown Camera"
-            let locationID = UInt32((props?[kUSBDevicePropertyLocationID] as? NSNumber)?.intValue ?? 0)
-            let vendorID   = UInt16((props?[kUSBVendorID] as? NSNumber)?.intValue ?? 0)
-            let productID  = UInt16((props?[kUSBProductID] as? NSNumber)?.intValue ?? 0)
+            let rawManufacturer = (props?["USB Vendor Name"] as? String)
+                ?? (props?[kUSBVendorString] as? String)
+            let trimmedManufacturer = rawManufacturer?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let manufacturer = (trimmedManufacturer?.isEmpty == false) ? trimmedManufacturer : nil
+            let locationID = UInt32(truncatingIfNeeded: (props?[kUSBDevicePropertyLocationID] as? NSNumber)?.intValue ?? 0)
+            let vendorID   = UInt16(truncatingIfNeeded: (props?[kUSBVendorID] as? NSNumber)?.intValue ?? 0)
+            let productID  = UInt16(truncatingIfNeeded: (props?[kUSBProductID] as? NSNumber)?.intValue ?? 0)
+            let bcdDevice  = UInt16(truncatingIfNeeded: (props?["bcdDevice"] as? NSNumber)?.intValue ?? 0)
+            let speedRaw   = (props?["Device Speed"] as? NSNumber)?.intValue
+                ?? (props?["USBSpeed"] as? NSNumber)?.intValue
+            let usbSpeed   = speedRaw.flatMap { USBSpeed(rawValue: $0) }
             let serialNumber = props?["USB Serial Number"] as? String
 
             // Read configuration descriptor once per physical USB device.
@@ -152,9 +239,12 @@ enum UVCDeviceDiscovery {
 
             metadata = ParentDeviceMetadata(
                 name: name,
+                manufacturer: manufacturer,
                 locationID: locationID,
                 vendorID: vendorID,
                 productID: productID,
+                bcdDevice: bcdDevice,
+                usbSpeed: usbSpeed,
                 serialNumber: serialNumber,
                 configData: configData
             )
@@ -167,9 +257,12 @@ enum UVCDeviceDiscovery {
             hostDevice: hostDevice,
             vcInterfaceNumber: vcInterfaceNumber,
             name: metadata.name,
+            manufacturerName: metadata.manufacturer,
             locationID: metadata.locationID,
             vendorID: metadata.vendorID,
             productID: metadata.productID,
+            bcdDevice: metadata.bcdDevice,
+            usbSpeed: metadata.usbSpeed,
             serialNumber: metadata.serialNumber,
             registryEntryID: hasEntryID ? entryID : 0
         )
@@ -180,7 +273,9 @@ enum UVCDeviceDiscovery {
                 processingUnitID: info.processingUnitID,
                 cameraTerminalID: info.cameraTerminalID,
                 supportedPUControls: info.puControlsBitmask,
-                supportedCTControls: info.ctControlsBitmask
+                supportedCTControls: info.ctControlsBitmask,
+                bcdUVC: info.bcdUVC,
+                hasDescriptor: info.hasConfigurationDescriptor
             )
         }
 

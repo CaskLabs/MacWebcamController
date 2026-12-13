@@ -340,7 +340,6 @@ struct CameraPreviewView: View {
                         Button("Retry Preview") { controller.retry() }
                     }
                 }
-                .font(.caption)
                 .foregroundStyle(.white)
                 .padding()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

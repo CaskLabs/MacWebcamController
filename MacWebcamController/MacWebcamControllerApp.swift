@@ -9,9 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let viewModel = CameraViewModel()
     private let hotKeys = PresetHotKeys()
     private let previewController = CameraPreviewController()
+    private lazy var diagnosticsViewModel = CameraDiagnosticsViewModel(cameraViewModel: viewModel)
+    let textSize = AppTextSize()
+    private var shortcutMonitor: Any?
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private var mainWindow: NSWindow?
+    private var diagnosticsWindow: NSWindow?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let raw = UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
@@ -31,6 +35,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         popover.behavior = .transient
+        // The status item popover can be active without an application menu.
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, NSApp.modalWindow == nil else { return event }
+            let handled = AppShortcuts.handle(event, textSize: self.textSize, openDiagnostics: self.showDiagnosticsWindow)
+            return handled ? nil : event
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
                                                name: NSWindow.willCloseNotification, object: nil)
         hotKeys.start(viewModel)
@@ -38,6 +48,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor [weak self] in
             self?.cameraManager.startDiscovery()
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+        hotKeys.stop()
     }
 
     private func ensurePopoverContent() {
@@ -50,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .environment(cameraManager)
             .environment(viewModel)
             .environment(previewController)
+            .appTextSize(textSize)
         )
     }
 
@@ -62,8 +78,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         handleCameraListChange(cameras)
     }
 
-    func applicationWillTerminate(_ notification: Notification) { hotKeys.stop() }
-
     func applicationDidBecomeActive(_ notification: Notification) {
         viewModel.presetSync.refreshIfAutomatic()
         cameraManager.checkPermissionState()
@@ -74,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if NSApp.currentEvent?.type == .rightMouseUp {
             popover.performClose(nil)
             let menu = NSMenu()
+            menu.font = .systemFont(ofSize: textSize.size)
             let controls = menu.addItem(withTitle: "Open Full Controls", action: #selector(openFullControls), keyEquivalent: "o")
             controls.target = self
             let settings = menu.addItem(withTitle: "Settings", action: #selector(openSettings), keyEquivalent: ",")
@@ -105,10 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.isReleasedWhenClosed = false
             window.contentMinSize = NSSize(width: 400, height: 500)
             window.contentViewController = NSHostingController(rootView:
-                MainWindowView()
+                MainWindowView(openDiagnostics: { [weak self] in self?.showDiagnosticsWindow() })
                     .environment(cameraManager)
                     .environment(viewModel)
                     .environment(previewController)
+                    .appTextSize(textSize)
             )
             window.center()
             mainWindow = window
@@ -119,9 +135,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    fileprivate func showDiagnosticsWindow() {
+        popover.performClose(nil)
+        cameraManager.checkPermissionState()
+        if diagnosticsWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 700),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = "Camera Diagnostics & Compatibility"
+            window.isReleasedWhenClosed = false
+            window.contentMinSize = NSSize(width: 720, height: 520)
+            window.contentViewController = NSHostingController(rootView:
+                DiagnosticsView()
+                    .environment(cameraManager)
+                    .environment(diagnosticsViewModel)
+                    .appTextSize(textSize)
+            )
+            window.center()
+            diagnosticsWindow = window
+        }
+        diagnosticsViewModel.refresh(
+            cameraManager: cameraManager,
+            preferredCameraID: viewModel.selectedCameraID
+        )
+        NSApp.setActivationPolicy(.regular)
+        diagnosticsWindow?.deminiaturize(nil)
+        diagnosticsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     @objc private func windowClosed(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
-        NSApp.setActivationPolicy(.accessory)
+        guard let window = notification.object as? NSWindow,
+              window === mainWindow || window === diagnosticsWindow else { return }
+        let otherWindow = (window === mainWindow) ? diagnosticsWindow : mainWindow
+        if window === diagnosticsWindow {
+            diagnosticsViewModel.cancelProbe()
+            diagnosticsWindow = nil
+        }
+        if otherWindow?.isVisible != true {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     private func handleCameraListChange(_ cameras: [CameraInfo]) {
@@ -162,17 +215,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 }
 
+@MainActor
+enum AppShortcuts {
+    /// Match the typed character, so both a dedicated + key and Shift-= work.
+    static func handle(_ event: NSEvent, textSize: AppTextSize, openDiagnostics: () -> Void) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        guard event.type == .keyDown, modifiers.contains(.command) else { return false }
+        switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
+        case ("+", .command), ("+", [.command, .shift]), ("=", .command): textSize.increase()
+        case ("-", .command): textSize.decrease()
+        case ("0", .command): textSize.reset()
+        case ("d", [.command, .shift]): openDiagnostics()
+        default: return false
+        }
+        return true
+    }
+}
+
 @main
 struct MacWebcamControllerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        Settings { SettingsView().environment(appDelegate.viewModel).frame(width: 440, height: 540) }
-            .commands {
-                CommandGroup(replacing: .appSettings) {
-                    Button("Settings…") { appDelegate.openSettings() }
-                        .keyboardShortcut(",", modifiers: .command)
-                }
+        Settings {
+            SettingsView(openDiagnostics: { appDelegate.showDiagnosticsWindow() })
+                .environment(appDelegate.viewModel)
+                .appTextSize(appDelegate.textSize)
+                .frame(width: 440, height: 540)
+        }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { appDelegate.openSettings() }
+                    .keyboardShortcut(",", modifiers: .command)
             }
+        }
     }
 }

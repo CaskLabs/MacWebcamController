@@ -57,19 +57,111 @@ enum UVCRequest: UInt8, Sendable {
             0xA1  // Device-to-host, Class, Interface
         }
     }
+
+    /// Standard UVC specification request code name (e.g. `GET_CUR`, `SET_CUR`).
+    var protocolName: String {
+        switch self {
+        case .setCurrent:    "SET_CUR"
+        case .getCurrent:    "GET_CUR"
+        case .getMinimum:    "GET_MIN"
+        case .getMaximum:    "GET_MAX"
+        case .getResolution: "GET_RES"
+        case .getLength:     "GET_LEN"
+        case .getInfo:       "GET_INFO"
+        case .getDefault:    "GET_DEF"
+        }
+    }
 }
 
 // MARK: - GET_INFO Bitmask
 
 /// Bitmask values returned by GET_INFO requests.
-struct UVCInfoCapabilities: OptionSet, Sendable {
+struct UVCInfoCapabilities: OptionSet, Sendable, Hashable, Codable {
     let rawValue: UInt8
 
-    static let supportsGet        = UVCInfoCapabilities(rawValue: 1 << 0)
-    static let supportsSet        = UVCInfoCapabilities(rawValue: 1 << 1)
-    static let disabled           = UVCInfoCapabilities(rawValue: 1 << 2)
-    static let autoUpdateControl  = UVCInfoCapabilities(rawValue: 1 << 3)
+    static let supportsGet         = UVCInfoCapabilities(rawValue: 1 << 0)
+    static let supportsSet         = UVCInfoCapabilities(rawValue: 1 << 1)
+    static let disabled            = UVCInfoCapabilities(rawValue: 1 << 2)
+    static let autoUpdateControl   = UVCInfoCapabilities(rawValue: 1 << 3)
     static let asynchronousControl = UVCInfoCapabilities(rawValue: 1 << 4)
+
+    var capabilityLabels: [String] {
+        var labels: [String] = []
+        if contains(.supportsGet) { labels.append("GET") }
+        if contains(.supportsSet) { labels.append("SET") }
+        if contains(.disabled) { labels.append("Disabled") }
+        if contains(.autoUpdateControl) { labels.append("Auto-Update") }
+        if contains(.asynchronousControl) { labels.append("Async") }
+        return labels
+    }
+
+    var summary: String {
+        let labels = capabilityLabels
+        return labels.isEmpty ? "None (0x\(String(format: "%02X", rawValue)))" : labels.joined(separator: ", ")
+    }
+}
+
+// MARK: - Auto-Exposure Mode Helpers
+
+enum UVCAutoExposureMode {
+    static func modeName(for rawMode: Int) -> String {
+        switch rawMode {
+        case 1: "Manual"
+        case 2: "Auto"
+        case 4: "Shutter Priority"
+        case 8: "Aperture Priority"
+        default: "Mode \(rawMode)"
+        }
+    }
+
+    static func supportedModeNames(for bitmask: UInt8) -> [String] {
+        var names: [String] = []
+        if bitmask & (1 << 0) != 0 { names.append("Manual (1)") }
+        if bitmask & (1 << 1) != 0 { names.append("Auto (2)") }
+        if bitmask & (1 << 2) != 0 { names.append("Shutter Priority (4)") }
+        if bitmask & (1 << 3) != 0 { names.append("Aperture Priority (8)") }
+        return names
+    }
+}
+
+// MARK: - USB Speed & BCD Formatting
+
+/// USB bus speed values matching IOKit `kUSBDeviceSpeed*` constants.
+enum USBSpeed: Int, Sendable, Equatable, Codable {
+    case low = 0
+    case full = 1
+    case high = 2
+    case superSpeed = 3
+    case superSpeedPlus = 4
+    case superSpeedPlus20 = 5
+
+    var displayName: String {
+        switch self {
+        case .low:              "USB 1.0 Low-Speed (1.5 Mbps)"
+        case .full:             "USB 1.1 Full-Speed (12 Mbps)"
+        case .high:             "USB 2.0 High-Speed (480 Mbps)"
+        case .superSpeed:       "USB 3.0 SuperSpeed (5 Gbps)"
+        case .superSpeedPlus:   "USB 3.1 SuperSpeed+ (10 Gbps)"
+        case .superSpeedPlus20: "USB 3.2 SuperSpeed+ (20 Gbps)"
+        }
+    }
+}
+
+enum UVCBCDFormatter {
+    /// Formats a 16-bit binary-coded decimal version (such as `bcdUVC` or `bcdDevice`).
+    /// For example, `0x0150` -> `"1.5"` (when trimming trailing minor zero) or `"1.50"`.
+    static func format(_ bcd: UInt16, trimTrailingMinorZero: Bool = false) -> String? {
+        guard bcd != 0 else { return nil }
+        let majorHigh = (bcd >> 12) & 0xF
+        let majorLow  = (bcd >> 8) & 0xF
+        let minorHigh = (bcd >> 4) & 0xF
+        let minorLow  = bcd & 0xF
+        let major = majorHigh * 10 + majorLow
+        if trimTrailingMinorZero && minorLow == 0 {
+            return "\(major).\(minorHigh)"
+        }
+        return "\(major).\(minorHigh)\(minorLow)"
+    }
 }
 
 // MARK: - Control Range

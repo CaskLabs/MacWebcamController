@@ -3,6 +3,7 @@ import SwiftUI
 struct MainWindowView: View {
     @Environment(CameraManager.self) private var cameraManager
     @Environment(CameraViewModel.self) private var viewModel
+    let openDiagnostics: () -> Void
 
     private let defaultPreviewHeight: CGFloat = 240
     private let minimumSettingsWidth: CGFloat = 900
@@ -14,7 +15,7 @@ struct MainWindowView: View {
                 HStack {
                     if viewModel.showingSettings {
                         Text("Settings")
-                            .font(.headline)
+                            .fontWeight(.semibold)
                     } else {
                         CameraPickerView()
                         if !viewModel.availableGroups.isEmpty { UndoCameraButton() }
@@ -31,6 +32,7 @@ struct MainWindowView: View {
                     } label: {
                         Image(systemName: viewModel.showingSettings ? "camera" : "gear")
                     }
+                    .help(viewModel.showingSettings ? "Camera Controls" : "Settings")
                     .keyboardShortcut(",", modifiers: .command)
                 }
                 .padding()
@@ -40,14 +42,13 @@ struct MainWindowView: View {
 
                 if let error = viewModel.errorMessage {
                     Text(error)
-                        .font(.caption)
                         .foregroundStyle(.red)
                         .padding(8)
                         .frame(maxWidth: .infinity)
                 }
 
                 if viewModel.showingSettings {
-                    SettingsView()
+                    SettingsView(openDiagnostics: openDiagnostics)
                         .frame(width: settingsWidth(for: geometry.size.width))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if cameraManager.authorizationStatus == .denied || cameraManager.authorizationStatus == .restricted {
@@ -153,7 +154,7 @@ private struct CollapsibleSection<Trailing: View, Content: View>: View {
             } label: {
                 HStack {
                     Text(title)
-                        .font(.headline)
+                        .fontWeight(.semibold)
                     Spacer()
                     trailing
                     Image(systemName: "chevron.down")

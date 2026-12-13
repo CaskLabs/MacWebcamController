@@ -92,6 +92,17 @@ enum UVCDeviceError: Error, LocalizedError {
 protocol CameraControlling: AnyObject, Sendable {
     var identity: String { get }
     var persistentIdentity: String? { get }
+    var vendorID: UInt16 { get }
+    var productID: UInt16 { get }
+    var manufacturerName: String? { get }
+    var productName: String { get }
+    var vcInterfaceNumber: UInt8 { get }
+    var bcdUVC: UInt16 { get }
+    var bcdDevice: UInt16 { get }
+    var usbSpeed: USBSpeed? { get }
+    var hasSerialNumber: Bool { get }
+    var hasDescriptor: Bool { get }
+    var sensitiveIdentifiersForRedaction: [String] { get }
     var processingUnitID: UInt8 { get }
     var cameraTerminalID: UInt8 { get }
     var supportedPUControls: UInt32 { get }
@@ -100,10 +111,14 @@ protocol CameraControlling: AnyObject, Sendable {
     var isWhiteBalanceAutoSupported: Bool { get }
     var isFocusAutoSupported: Bool { get }
     func isSupported(_ control: UVCControl) -> Bool
+    func isAdvertisedInDescriptor(_ control: UVCControl) -> Bool
     func getRange(for control: UVCControl) throws -> UVCControlRange
     func getValue(for control: UVCControl, request: UVCRequest) throws -> Int
     func setValue(_ value: Int, for control: UVCControl) throws
+    func getInfo(for control: UVCControl) throws -> UVCInfoCapabilities
+    func getInfo(for autoControl: UVCAutoControl) throws -> UVCInfoCapabilities
     func getAutoExposureMode() throws -> Int
+    func getAutoExposureSupportedModes() -> UInt8
     func getWhiteBalanceAuto() throws -> Bool
     func getFocusAuto() throws -> Bool
     func setAutoExposure(enabled: Bool) throws
@@ -112,6 +127,23 @@ protocol CameraControlling: AnyObject, Sendable {
 }
 
 extension CameraControlling {
+    var vendorID: UInt16 { 0 }
+    var productID: UInt16 { 0 }
+    var manufacturerName: String? { nil }
+    var productName: String { "" }
+    var vcInterfaceNumber: UInt8 { 0 }
+    var bcdUVC: UInt16 { 0 }
+    var bcdDevice: UInt16 { 0 }
+    var usbSpeed: USBSpeed? { nil }
+    var hasSerialNumber: Bool { persistentIdentity != nil }
+    var hasDescriptor: Bool { processingUnitID != 0 || cameraTerminalID != 0 }
+    var sensitiveIdentifiersForRedaction: [String] { [] }
+
+    func isAdvertisedInDescriptor(_ control: UVCControl) -> Bool {
+        let mask = control.unitType == .processingUnit ? supportedPUControls : supportedCTControls
+        return mask & (UInt32(1) << control.descriptorBitPosition) != 0
+    }
+
     func getValue(for control: UVCControl) throws -> Int {
         try getValue(for: control, request: .getCurrent)
     }
@@ -119,6 +151,16 @@ extension CameraControlling {
     func getRange(for control: UVCControl, currentValue: Int?) throws -> UVCControlRange {
         try getRange(for: control)
     }
+
+    func getInfo(for control: UVCControl) throws -> UVCInfoCapabilities {
+        throw UVCDeviceError.controlNotSupported(control)
+    }
+
+    func getInfo(for autoControl: UVCAutoControl) throws -> UVCInfoCapabilities {
+        throw UVCDeviceError.rawRequestFailed("GET_INFO \(autoControl.displayName)", UVCDeviceError.stall)
+    }
+
+    func getAutoExposureSupportedModes() -> UInt8 { 0 }
 }
 
 /// Communicates with a UVC camera over USB using IOUSBHostDevice.
@@ -126,12 +168,26 @@ extension CameraControlling {
 /// without claiming any specific interface — matching the approach used by CameraController.
 final class UVCDevice: CameraControlling, @unchecked Sendable {
     let name: String
+    let manufacturerName: String?
+    var productName: String { name }
     let locationID: UInt32
     let vendorID: UInt16
     let productID: UInt16
+    let bcdDevice: UInt16
+    let usbSpeed: USBSpeed?
     let serialNumber: String?
     /// Kernel IOKit registry entry ID of the parent USB device node for safe handle reuse across refreshes.
     let registryEntryID: UInt64
+
+    var hasSerialNumber: Bool {
+        guard let serialNumber else { return false }
+        return !serialNumber.isEmpty
+    }
+
+    var sensitiveIdentifiersForRedaction: [String] {
+        guard let serialNumber, !serialNumber.isEmpty else { return [] }
+        return [serialNumber]
+    }
 
     /// Port-independent identity only when the camera supplies a serial number.
     var persistentIdentity: String? {
@@ -150,20 +206,29 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
     private(set) var cameraTerminalID: UInt8 = 0
     private(set) var supportedPUControls: UInt32 = 0
     private(set) var supportedCTControls: UInt32 = 0
+    private(set) var bcdUVC: UInt16 = 0
+    private(set) var hasDescriptor: Bool = false
 
     private let cacheLock = NSLock()
     private var cachedAutoExposureSupportedModes: UInt8?
 
     init(hostDevice: IOUSBHostDevice, vcInterfaceNumber: UInt8, name: String,
+         manufacturerName: String? = nil,
          locationID: UInt32, vendorID: UInt16, productID: UInt16,
+         bcdDevice: UInt16 = 0, usbSpeed: USBSpeed? = nil,
          serialNumber: String? = nil, registryEntryID: UInt64 = 0) {
         self.hostDevice = hostDevice
         self.vcInterfaceNumber = vcInterfaceNumber
         self.name = name
+        let trimmedManufacturer = manufacturerName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.manufacturerName = (trimmedManufacturer?.isEmpty == false) ? trimmedManufacturer : nil
         self.locationID = locationID
         self.vendorID = vendorID
         self.productID = productID
-        self.serialNumber = serialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.bcdDevice = bcdDevice
+        self.usbSpeed = usbSpeed
+        let trimmedSerial = serialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.serialNumber = (trimmedSerial?.isEmpty == false) ? trimmedSerial : nil
         self.registryEntryID = registryEntryID
     }
 
@@ -176,11 +241,14 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
     // MARK: - Configuration
 
     func configure(processingUnitID: UInt8, cameraTerminalID: UInt8,
-                   supportedPUControls: UInt32, supportedCTControls: UInt32) {
+                   supportedPUControls: UInt32, supportedCTControls: UInt32,
+                   bcdUVC: UInt16 = 0, hasDescriptor: Bool = true) {
         self.processingUnitID = processingUnitID
         self.cameraTerminalID = cameraTerminalID
         self.supportedPUControls = supportedPUControls
         self.supportedCTControls = supportedCTControls
+        self.bcdUVC = bcdUVC
+        self.hasDescriptor = hasDescriptor
     }
 
     // MARK: - Unit ID
@@ -197,22 +265,7 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
         // (both masks are zero), assume all controls may be supported and
         // let the actual USB request succeed or fail.
         if supportedPUControls == 0 && supportedCTControls == 0 { return true }
-
-        switch control {
-        // Processing Unit bmControls (Table 4-11)
-        case .brightness:               return supportedPUControls & (1 << 0)  != 0  // D0
-        case .contrast:                 return supportedPUControls & (1 << 1)  != 0  // D1
-        case .saturation:               return supportedPUControls & (1 << 3)  != 0  // D3
-        case .sharpness:                return supportedPUControls & (1 << 4)  != 0  // D4
-        case .gamma:                    return supportedPUControls & (1 << 5)  != 0  // D5
-        case .whiteBalanceTemperature:  return supportedPUControls & (1 << 6)  != 0  // D6
-        case .backlightCompensation:    return supportedPUControls & (1 << 8)  != 0  // D8
-        case .gain:                     return supportedPUControls & (1 << 9)  != 0  // D9
-        case .powerlineFrequency:       return supportedPUControls & (1 << 10) != 0  // D10
-        // Camera Terminal bmControls (Table 4-9)
-        case .exposureAbsolute:         return supportedCTControls & (1 << 3)  != 0  // D3
-        case .focusAbsolute:            return supportedCTControls & (1 << 5)  != 0  // D5
-        }
+        return isAdvertisedInDescriptor(control)
     }
 
     // MARK: - Auto-Mode Support Checks
@@ -304,6 +357,24 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
     func getInfo(for control: UVCControl) throws -> UVCInfoCapabilities {
         let buffer = try sendRequestBuffer(.getInfo, control: control, dataLength: 1)
         return UVCInfoCapabilities(rawValue: buffer.bytes.load(as: UInt8.self))
+    }
+
+    func getInfo(for autoControl: UVCAutoControl) throws -> UVCInfoCapabilities {
+        let unitID = autoControl.unitType == .processingUnit ? processingUnitID : cameraTerminalID
+        guard unitID != 0 else {
+            throw UVCDeviceError.rawRequestFailed("GET_INFO \(autoControl.displayName)", UVCDeviceError.deviceNotFound)
+        }
+        let wValue = UInt16(autoControl.selector) << 8
+        let wIndex = (UInt16(unitID) << 8) | UInt16(vcInterfaceNumber)
+        let data = NSMutableData(length: 1) ?? NSMutableData()
+        do {
+            try sendRaw(bmRequestType: UVCRequest.getInfo.bmRequestType,
+                        bRequest: UVCRequest.getInfo.rawValue,
+                        wValue: wValue, wIndex: wIndex, data: data)
+        } catch {
+            throw UVCDeviceError.rawRequestFailed("GET_INFO \(autoControl.displayName)", error)
+        }
+        return UVCInfoCapabilities(rawValue: data.bytes.load(as: UInt8.self))
     }
 
     // MARK: - Auto Exposure Mode (CT selector 0x02)

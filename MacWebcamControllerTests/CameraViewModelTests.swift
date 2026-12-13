@@ -160,15 +160,18 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
         preset.favorite = true
         preset.groups = [.brightness]
         model.savePreset(preset, capture: true)
+        let textSize = AppTextSize(defaults: defaults)
         let panel = NSHostingView(rootView: VStack {
             PresetsSection()
             QuickPresets()
             UndoCameraButton()
-        }.environment(model).frame(width: 320))
+        }.environment(model).appTextSize(textSize).frame(width: 320))
         XCTAssertGreaterThan(panel.fittingSize.height, 60)
-        let settings = NSHostingView(rootView: SettingsView().environment(model).frame(width: 420, height: 500))
+        let settings = NSHostingView(
+            rootView: SettingsView(openDiagnostics: {}).environment(model).appTextSize(textSize).frame(width: 420, height: 500)
+        )
         XCTAssertGreaterThan(settings.fittingSize.height, 300)
-        let editor = NSHostingView(rootView: PresetEditor(draft: preset).environment(model))
+        let editor = NSHostingView(rootView: PresetEditor(draft: preset).environment(model).appTextSize(textSize))
         XCTAssertGreaterThan(editor.fittingSize.height, 300)
     }
 
@@ -517,6 +520,66 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
 
         XCTAssertEqual(brightnessHits.value, 1)
         XCTAssertEqual(otherHits.value, 0)
+    }
+
+    @MainActor
+    func testClearedRuntimeFailuresStayClearedWhenProbeFinishes() async throws {
+        let suite = "CameraViewModelTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        persistence.save(value: 18, for: .brightness, cameraID: "camera")
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: persistence, ioQueue: queue)
+        let device = TestCameraDevice(writeBehavior: .fail)
+        await load(model, device: device)
+        XCTAssertEqual(model.failedRequests(for: "camera").count, 1)
+
+        let diagnostics = CameraDiagnosticsViewModel(cameraViewModel: model)
+        queue.suspend()
+        diagnostics.runDiagnostics(camera: model.selectedCamera, permissionStatus: .authorized,
+                                   discoverySummary: nil, avDiagnostics: nil)
+        diagnostics.clearRuntimeFailures()
+        let done = expectation(description: "Probe completed")
+        withObservationTracking {
+            _ = diagnostics.isProbing
+        } onChange: {
+            done.fulfill()
+        }
+        queue.resume()
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertTrue(try XCTUnwrap(diagnostics.snapshot).runtimeFailedRequests.isEmpty)
+        XCTAssertFalse(try XCTUnwrap(diagnostics.sanitizedMarkdownReport()).contains("| Restore |"))
+
+        // Later failures and clears must be reflected without another hardware probe.
+        await load(model, device: device)
+        XCTAssertEqual(diagnostics.snapshot?.runtimeFailedRequests.count, 1)
+        diagnostics.clearRuntimeFailures()
+        XCTAssertTrue(try XCTUnwrap(diagnostics.snapshot).runtimeFailedRequests.isEmpty)
+    }
+
+    @MainActor
+    func testRecordsAndClearsFailedControlRequestsForDiagnostics() async {
+        let suite = "CameraViewModelTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        persistence.save(value: 18, for: .brightness, cameraID: "camera")
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: persistence, ioQueue: queue)
+        let device = TestCameraDevice(writeBehavior: .fail)
+
+        await load(model, device: device)
+        await drain(queue)
+        await Task.yield()
+
+        let failures = model.failedRequests(for: "camera")
+        XCTAssertFalse(failures.isEmpty)
+        XCTAssertEqual(failures.first?.source, .runtimeRestore)
+        XCTAssertEqual(failures.first?.controlKey, UVCControl.brightness.rawValue)
+
+        model.clearFailedControlRequests(for: "camera")
+        XCTAssertTrue(model.failedRequests(for: "camera").isEmpty)
     }
 }
 
