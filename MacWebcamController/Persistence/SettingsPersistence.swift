@@ -44,9 +44,11 @@ struct SettingsPersistence: @unchecked Sendable {
     }
 
     func load(for control: UVCControl, cameraID: String) -> Int? {
-        let k = key(for: control, cameraID: cameraID)
-        guard defaults.object(forKey: k) != nil else { return nil }
-        return defaults.integer(forKey: k)
+        guard let raw = defaults.object(forKey: key(for: control, cameraID: cameraID)) else { return nil }
+        if let value = raw as? Int { return value }
+        if let number = raw as? NSNumber { return number.intValue }
+        if let string = raw as? String, let value = Int(string) { return value }
+        return nil
     }
 
     func saveAll(controls: [UVCControl: Int], cameraID: String) {
@@ -56,9 +58,16 @@ struct SettingsPersistence: @unchecked Sendable {
     }
 
     func loadAll(cameraID: String) -> [UVCControl: Int] {
+        let prefix = "camera.\(cameraID)."
         var result: [UVCControl: Int] = [:]
+        result.reserveCapacity(UVCControl.allCases.count)
         for control in UVCControl.allCases {
-            if let value = load(for: control, cameraID: cameraID) {
+            guard let raw = defaults.object(forKey: prefix + control.rawValue) else { continue }
+            if let value = raw as? Int {
+                result[control] = value
+            } else if let number = raw as? NSNumber {
+                result[control] = number.intValue
+            } else if let string = raw as? String, let value = Int(string) {
                 result[control] = value
             }
         }
@@ -66,8 +75,9 @@ struct SettingsPersistence: @unchecked Sendable {
     }
 
     func clearAll(cameraID: String) {
+        let prefix = "camera.\(cameraID)."
         for control in UVCControl.allCases {
-            defaults.removeObject(forKey: key(for: control, cameraID: cameraID))
+            defaults.removeObject(forKey: prefix + control.rawValue)
         }
     }
 
@@ -89,14 +99,47 @@ struct SettingsPersistence: @unchecked Sendable {
         let oldPresets = loadPresets(cameraID: oldCameraID)
         guard !oldPresets.isEmpty else { return }
         // Never replace unreadable target data with a partial migration.
+        let targetPresets: [CameraPreset]
         if let existing = defaults.object(forKey: presetsKey(for: newCameraID)) {
             guard let data = existing as? Data,
-                  (try? JSONDecoder().decode([CameraPreset].self, from: data)) != nil else { return }
+                  let decoded = try? JSONDecoder().decode([CameraPreset].self, from: data) else { return }
+            targetPresets = decoded
+        } else {
+            targetPresets = []
         }
-        let targetPresets = loadPresets(cameraID: newCameraID)
         let existingIDs = Set(targetPresets.map(\.id))
         savePresets(targetPresets + oldPresets.filter { !existingIDs.contains($0.id) },
                     cameraID: newCameraID)
+    }
+
+    // MARK: - Cached Hardware Control Ranges
+
+    private func rangesKey(for deviceIdentity: String) -> String { "ranges.\(deviceIdentity)" }
+
+    func loadRanges(forDeviceIdentity deviceIdentity: String) -> [UVCControl: UVCControlRange]? {
+        guard !deviceIdentity.isEmpty,
+              let data = defaults.data(forKey: rangesKey(for: deviceIdentity)),
+              let raw = try? JSONDecoder().decode([String: UVCControlRange].self, from: data)
+        else { return nil }
+        var result: [UVCControl: UVCControlRange] = [:]
+        result.reserveCapacity(raw.count)
+        for (key, range) in raw {
+            if let control = UVCControl(rawValue: key) {
+                result[control] = range
+            }
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    func saveRanges(_ ranges: [UVCControl: UVCControlRange], forDeviceIdentity deviceIdentity: String) {
+        guard !deviceIdentity.isEmpty, !ranges.isEmpty else { return }
+        var raw: [String: UVCControlRange] = [:]
+        raw.reserveCapacity(ranges.count)
+        for (control, range) in ranges {
+            raw[control.rawValue] = range
+        }
+        guard let data = try? JSONEncoder().encode(raw) else { return }
+        defaults.set(data, forKey: rangesKey(for: deviceIdentity))
     }
 
     // MARK: - Named Presets

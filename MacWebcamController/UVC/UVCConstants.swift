@@ -75,19 +75,23 @@ struct UVCInfoCapabilities: OptionSet, Sendable {
 // MARK: - Control Range
 
 /// Describes the min/max/resolution/default range for a UVC control.
-struct UVCControlRange: Sendable {
+struct UVCControlRange: Sendable, Equatable, Codable {
     let minimum: Int
     let maximum: Int
     let resolution: Int
     let defaultValue: Int
 
-    static func read(for control: UVCControl, value: (UVCRequest) throws -> Int) throws -> UVCControlRange {
+    static func read(
+        for control: UVCControl,
+        currentValue: Int? = nil,
+        value: (UVCRequest) throws -> Int
+    ) throws -> UVCControlRange {
         let minimum = try value(.getMinimum)
         let maximum = try value(.getMaximum)
         guard maximum > minimum else { throw UVCDeviceError.invalidRange(control) }
         // Optional metadata must not hide an otherwise usable control.
         let resolution = max(1, (try? value(.getResolution)) ?? 1)
-        let defaultValue = (try? value(.getDefault)) ?? (try? value(.getCurrent)) ?? minimum
+        let defaultValue = (try? value(.getDefault)) ?? currentValue ?? (try? value(.getCurrent)) ?? minimum
         let range = UVCControlRange(minimum: minimum, maximum: maximum,
                                     resolution: resolution, defaultValue: defaultValue)
         return UVCControlRange(minimum: minimum, maximum: maximum,

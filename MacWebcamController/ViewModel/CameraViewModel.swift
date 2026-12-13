@@ -15,12 +15,10 @@ final class CameraViewModel {
     private(set) var lastSelectedCameraName: String?
     private(set) var lastSelectedPhysicalCameraID: String?
     var controls: [UVCControl: ControlState] = [:]
+    private(set) var supportedControls: Set<UVCControl> = []
+    private(set) var hasSupportedControls: Bool = false
     var errorMessage: String?
     var isLoading: Bool = false
-
-    var hasSupportedControls: Bool {
-        controls.values.contains { $0.isSupported }
-    }
 
     // Auto-mode state
     var autoExposureEnabled: Bool = false
@@ -33,15 +31,22 @@ final class CameraViewModel {
     // Presets
     var presets: [CameraPreset] = []
 
-    private let ioQueue: DispatchQueue
+    @ObservationIgnored private let controlBoxes: [UVCControl: ControlStateBox]
+    @ObservationIgnored private let ioQueue: DispatchQueue
+    @ObservationIgnored private let capabilityCache = DeviceCapabilityCache()
+    @ObservationIgnored private let writeCoalescer = WriteCoalescer()
 
-    private var loadRequest: CameraLoadRequest?
-    private let persistence: SettingsPersistence
+    @ObservationIgnored private var loadRequest: CameraLoadRequest?
+    @ObservationIgnored private let persistence: SettingsPersistence
+    @ObservationIgnored private var potentiallyDriftedControls: Set<UVCControl> = []
 
     init(persistence: SettingsPersistence = SettingsPersistence(),
          ioQueue: DispatchQueue = DispatchQueue(label: "com.macwebcamcontroller.uvc", qos: .userInitiated)) {
         self.ioQueue = ioQueue
         self.persistence = persistence
+        self.controlBoxes = Dictionary(uniqueKeysWithValues:
+            UVCControl.allCases.map { ($0, ControlStateBox()) }
+        )
         let (savedID, savedName, physicalID) = persistence.loadLastSelectedCamera()
         self.lastSelectedCameraID = savedID
         self.lastSelectedCameraName = savedName
@@ -49,10 +54,15 @@ final class CameraViewModel {
         resetControls()
     }
 
+    func controlBox(for control: UVCControl) -> ControlStateBox {
+        controlBoxes[control] ?? ControlStateBox()
+    }
+
     // MARK: - Camera Selection
 
-    func selectCamera(_ camera: CameraInfo?) {
+    func selectCamera(_ camera: CameraInfo?, bypassCache: Bool = false) {
         loadRequest?.cancel()
+        writeCoalescer.invalidateAll()
         let request = CameraLoadRequest()
         loadRequest = request
         isLoading = false
@@ -74,28 +84,74 @@ final class CameraViewModel {
         focusAutoEnabled = false
         focusAutoSupported = false
 
-        presets = persistence.loadPresets(cameraID: camera?.id ?? "")
+        presets = camera.map { persistence.loadPresets(cameraID: $0.id) } ?? []
 
         guard let camera, let device = camera.uvcDevice else {
+            #if DEBUG
             print("[ViewModel] selectCamera: no UVC device for '\(camera?.name ?? "nil")'")
+            #endif
             return
         }
 
+        #if DEBUG
         print("[ViewModel] selectCamera: '\(camera.name)' PU:\(device.processingUnitID) CT:\(device.cameraTerminalID) puControls:0x\(String(device.supportedPUControls, radix: 16)) ctControls:0x\(String(device.supportedCTControls, radix: 16))")
+        #endif
         isLoading = true
         let cameraID = camera.id
         ioQueue.async { [weak self] in
             guard let self else { return }
-            self.loadControls(from: device, cameraID: cameraID, request: request)
+            self.loadControls(from: device, cameraID: cameraID, request: request, bypassCache: bypassCache)
         }
+    }
+
+    func reloadControls() {
+        selectCamera(selectedCamera, bypassCache: true)
     }
 
     // MARK: - Control Loading
 
     private func resetControls() {
-        controls = Dictionary(uniqueKeysWithValues:
-            UVCControl.allCases.map { ($0, ControlState()) }
-        )
+        let empty = ControlState()
+        var resetMap: [UVCControl: ControlState] = [:]
+        resetMap.reserveCapacity(UVCControl.allCases.count)
+        for control in UVCControl.allCases {
+            resetMap[control] = empty
+            if let box = controlBoxes[control], box.state != empty {
+                box.state = empty
+            }
+        }
+        controls = resetMap
+        potentiallyDriftedControls.removeAll(keepingCapacity: true)
+        if !supportedControls.isEmpty { supportedControls = [] }
+        if hasSupportedControls { hasSupportedControls = false }
+    }
+
+    private func applyLoadedControls(_ loadedControls: [UVCControl: ControlState]) {
+        var supported: Set<UVCControl> = []
+        supported.reserveCapacity(loadedControls.count)
+        for control in UVCControl.allCases {
+            let state = loadedControls[control] ?? ControlState()
+            if state.isSupported {
+                supported.insert(control)
+            }
+            if let box = controlBoxes[control], box.state != state {
+                box.state = state
+            }
+        }
+        controls = loadedControls
+        if supportedControls != supported { supportedControls = supported }
+        let hasAny = !supported.isEmpty
+        if hasSupportedControls != hasAny { hasSupportedControls = hasAny }
+    }
+
+    private func updateSingleControl(_ control: UVCControl, value: Int? = nil, error: String?? = nil) {
+        guard var state = controls[control] else { return }
+        if let value { state.currentValue = value }
+        if let error { state.error = error }
+        controls[control] = state
+        if let box = controlBoxes[control], box.state != state {
+            box.state = state
+        }
     }
 
     /// Reads all control values and ranges from the UVC device (runs on ioQueue).
@@ -103,64 +159,103 @@ final class CameraViewModel {
         from device: any CameraControlling,
         cameraID: String,
         request: CameraLoadRequest,
+        bypassCache: Bool = false,
         retryCount: Int = 0
     ) {
         var updated: [UVCControl: ControlState] = [:]
+        updated.reserveCapacity(UVCControl.allCases.count)
 
         guard !request.isCancelled else { return }
+
+        let deviceIdentity = device.identity
+        var cached = bypassCache ? nil : capabilityCache.entry(for: deviceIdentity)
+        if cached == nil, !bypassCache, let persistedRanges = persistence.loadRanges(forDeviceIdentity: deviceIdentity) {
+            cached = DeviceCapabilityCache.Entry(ranges: persistedRanges)
+        }
+        var workingRanges = cached?.ranges ?? [:]
+        var rangesChanged = false
+
         // Probe directly as well: some cameras omit valid descriptor capability bits.
-        let aeMode = try? device.getAutoExposureMode()
+        // Skip probing a unit that doesn't exist (unitID == 0) or unadvertised controls
+        // already known to be unsupported on this device.
+        let shouldProbeAE = device.cameraTerminalID != 0 && (device.isAutoExposureSupported || cached?.unadvertisedAESupported != false)
+        let aeMode: Int? = shouldProbeAE ? (try? device.getAutoExposureMode()) : nil
         let aeSupported = device.isAutoExposureSupported || aeMode != nil
         let aeEnabled = aeMode.map { $0 != 1 } ?? aeSupported
-        let wbMode = try? device.getWhiteBalanceAuto()
+
+        let shouldProbeWB = device.processingUnitID != 0 && (device.isWhiteBalanceAutoSupported || cached?.unadvertisedWBSupported != false)
+        let wbMode: Bool? = shouldProbeWB ? (try? device.getWhiteBalanceAuto()) : nil
         let wbAutoSupported = device.isWhiteBalanceAutoSupported || wbMode != nil
         let wbAutoEnabled = wbMode ?? wbAutoSupported
-        let focusMode = try? device.getFocusAuto()
+
+        let shouldProbeFocus = device.cameraTerminalID != 0 && (device.isFocusAutoSupported || cached?.unadvertisedFocusSupported != false)
+        let focusMode: Bool? = shouldProbeFocus ? (try? device.getFocusAuto()) : nil
         let focusAutoSupported = device.isFocusAutoSupported || focusMode != nil
         let focusAutoEnabled = focusMode ?? focusAutoSupported
+
+        var newlyUnsupported = cached?.unsupportedControls ?? []
 
         for control in UVCControl.allCases {
             guard !request.isCancelled else { return }
             var state = ControlState()
-            state.isSupported = device.isSupported(control)
+            let unitPresent = control.unitType == .processingUnit
+                ? device.processingUnitID != 0
+                : device.cameraTerminalID != 0
+            state.isSupported = unitPresent && device.isSupported(control) && !newlyUnsupported.contains(control)
 
             guard state.isSupported else {
                 updated[control] = state
                 continue
             }
 
-            // Mandatory bounds must be readable; optional metadata has safe fallbacks.
+            // Read live hardware value once, reusing cached static ranges when valid.
             do {
-                let range = try device.getRange(for: control)
-                state.range = range
-
                 let hardwareCurrent = try device.getValue(for: control)
+                let range: UVCControlRange
+                if let cachedRange = workingRanges[control],
+                   hardwareCurrent >= cachedRange.minimum && hardwareCurrent <= cachedRange.maximum {
+                    range = cachedRange
+                } else {
+                    let probed = try device.getRange(for: control, currentValue: hardwareCurrent)
+                    range = probed
+                    workingRanges[control] = probed
+                    rangesChanged = true
+                }
+                state.range = range
                 state.currentValue = hardwareCurrent
+
                 let isAutomatic = control.isManagedAutomatically(
                     autoExposure: aeEnabled, autoWhiteBalance: wbAutoEnabled,
                     autoFocus: focusAutoEnabled
                 )
                 guard !request.isCancelled else { return }
-                if let persisted = persistence.load(for: control, cameraID: cameraID),
-                   !isAutomatic {
-                    let target = range.normalized(persisted)
-                    if target != hardwareCurrent {
-                        do {
-                            try device.setValue(target, for: control)
-                            // Some cameras quantize or silently ignore a SET_CUR.
-                            state.currentValue = try device.getValue(for: control)
-                            persistence.save(value: state.currentValue, for: control, cameraID: cameraID)
-                        } catch {
-                            state.currentValue = (try? device.getValue(for: control)) ?? hardwareCurrent
-                            state.error = "Could not restore saved value: \(error.localizedDescription)"
+                if !isAutomatic {
+                    if let persisted = persistence.load(for: control, cameraID: cameraID) {
+                        let target = range.normalized(persisted)
+                        if target != hardwareCurrent {
+                            do {
+                                try device.setValue(target, for: control)
+                                // Some cameras quantize or silently ignore a SET_CUR.
+                                state.currentValue = try device.getValue(for: control)
+                                persistence.save(value: state.currentValue, for: control, cameraID: cameraID)
+                            } catch {
+                                state.currentValue = (try? device.getValue(for: control)) ?? hardwareCurrent
+                                state.error = "Could not restore saved value: \(error.localizedDescription)"
+                            }
                         }
+                    } else {
+                        persistence.save(value: hardwareCurrent, for: control, cameraID: cameraID)
                     }
-                } else if persistence.load(for: control, cameraID: cameraID) == nil, !isAutomatic {
-                    persistence.save(value: hardwareCurrent, for: control, cameraID: cameraID)
                 }
             } catch {
-                print("[UVC] \(control.rawValue) range probe failed: \(error)")
+                #if DEBUG
+                print("[UVC] \(control.rawValue) probe failed: \(error)")
+                #endif
                 state.isSupported = false
+                if workingRanges.removeValue(forKey: control) != nil {
+                    rangesChanged = true
+                }
+                newlyUnsupported.insert(control)
             }
 
             updated[control] = state
@@ -170,18 +265,34 @@ final class CameraViewModel {
         // may still be initializing after plug-in. Wait briefly and retry once.
         let anySupported = updated.values.contains { $0.isSupported }
         if !anySupported && retryCount == 0 {
-            print("[UVC] All controls failed on first attempt — retrying in 1.5s...")
-            ioQueue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            #if DEBUG
+            print("[UVC] All controls failed on first attempt — retrying in 0.4s...")
+            #endif
+            ioQueue.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 guard !request.isCancelled else { return }
-                self?.loadControls(from: device, cameraID: cameraID, request: request, retryCount: 1)
+                self?.loadControls(from: device, cameraID: cameraID, request: request, bypassCache: true, retryCount: 1)
             }
             return
+        }
+
+        if anySupported {
+            let entry = DeviceCapabilityCache.Entry(
+                ranges: workingRanges,
+                unsupportedControls: newlyUnsupported,
+                unadvertisedAESupported: device.isAutoExposureSupported ? nil : (aeMode != nil),
+                unadvertisedWBSupported: device.isWhiteBalanceAutoSupported ? nil : (wbMode != nil),
+                unadvertisedFocusSupported: device.isFocusAutoSupported ? nil : (focusMode != nil)
+            )
+            capabilityCache.store(entry, for: deviceIdentity)
+            if rangesChanged {
+                persistence.saveRanges(workingRanges, forDeviceIdentity: deviceIdentity)
+            }
         }
 
         let loadedControls = updated
         Task { @MainActor [weak self] in
             guard let self, !request.isCancelled, self.loadRequest === request else { return }
-            self.controls = loadedControls
+            self.applyLoadedControls(loadedControls)
             self.autoExposureSupported = aeSupported
             self.autoExposureEnabled = aeEnabled
             self.whiteBalanceAutoSupported = wbAutoSupported
@@ -207,20 +318,30 @@ final class CameraViewModel {
         ) else { return }
         let value = state.range.normalized(value)
 
-        // Optimistic UI update
-        controls[control]?.currentValue = value
-        controls[control]?.error = nil
+        // Skip redundant USB writes and view invalidations when the value is already applied cleanly.
+        let wasDrifted = potentiallyDriftedControls.remove(control) != nil
+        if !wasDrifted && state.currentValue == value && state.error == nil {
+            return
+        }
+
+        // Optimistic UI update (scoped to this control's observable box)
+        updateSingleControl(control, value: value, error: .some(nil))
         let cameraID = camera.id
         let persistence = self.persistence
         let request = loadRequest
+        let coalescer = writeCoalescer
+        let generation = coalescer.nextGeneration(for: control)
 
         ioQueue.async { [weak self] in
-            guard request?.isCancelled == false else { return }
+            guard request?.isCancelled == false,
+                  coalescer.isLatest(generation, for: control) else { return }
             do {
                 try device.setValue(value, for: control)
                 persistence.save(value: value, for: control, cameraID: cameraID)
             } catch {
+                #if DEBUG
                 print("[UVC] setValue failed for \(control.rawValue): \(error)")
+                #endif
 
                 // Check whether an automatic mode is locking this control
                 var autoLocked = false
@@ -263,21 +384,25 @@ final class CameraViewModel {
                         // Camera applied the value despite the USB error (firmware quirk) — treat as success.
                         persistence.save(value: value, for: control, cameraID: cameraID)
                         Task { @MainActor [weak self] in
-                            guard let self, request?.isCancelled == false, self.selectedCamera?.id == cameraID else { return }
-                            self.controls[control]?.currentValue = actualValue
-                            self.controls[control]?.error = nil
+                            guard let self, request?.isCancelled == false,
+                                  coalescer.isLatest(generation, for: control),
+                                  self.selectedCamera?.id == cameraID else { return }
+                            self.updateSingleControl(control, value: actualValue, error: .some(nil))
                         }
                     } else {
                         Task { @MainActor [weak self] in
-                            guard let self, request?.isCancelled == false, self.selectedCamera?.id == cameraID else { return }
-                            self.controls[control]?.currentValue = actualValue
-                            self.controls[control]?.error = errorMessage
+                            guard let self, request?.isCancelled == false,
+                                  coalescer.isLatest(generation, for: control),
+                                  self.selectedCamera?.id == cameraID else { return }
+                            self.updateSingleControl(control, value: actualValue, error: .some(errorMessage))
                         }
                     }
                 } else {
                     Task { @MainActor [weak self] in
-                        guard let self, request?.isCancelled == false, self.selectedCamera?.id == cameraID else { return }
-                        self.controls[control]?.error = errorMessage
+                        guard let self, request?.isCancelled == false,
+                              coalescer.isLatest(generation, for: control),
+                              self.selectedCamera?.id == cameraID else { return }
+                        self.updateSingleControl(control, error: .some(errorMessage))
                     }
                 }
             }
@@ -287,8 +412,12 @@ final class CameraViewModel {
     func setAutoExposure(_ enabled: Bool) {
         guard let camera = selectedCamera,
               let device = camera.uvcDevice,
-              autoExposureSupported else { return }
+              autoExposureSupported,
+              autoExposureEnabled != enabled else { return }
         autoExposureEnabled = enabled
+        if !enabled {
+            potentiallyDriftedControls.formUnion([.exposureAbsolute, .gain, .backlightCompensation])
+        }
         let cameraID = camera.id
         let request = loadRequest
 
@@ -297,7 +426,9 @@ final class CameraViewModel {
             do {
                 try device.setAutoExposure(enabled: enabled)
             } catch {
+                #if DEBUG
                 print("[UVC] setAutoExposure failed: \(error)")
+                #endif
                 Task { @MainActor [weak self] in
                     guard let self, request?.isCancelled == false, self.selectedCamera?.id == cameraID else { return }
                     self.autoExposureEnabled = !enabled
@@ -309,8 +440,12 @@ final class CameraViewModel {
     func setWhiteBalanceAuto(_ enabled: Bool) {
         guard let camera = selectedCamera,
               let device = camera.uvcDevice,
-              whiteBalanceAutoSupported else { return }
+              whiteBalanceAutoSupported,
+              whiteBalanceAutoEnabled != enabled else { return }
         whiteBalanceAutoEnabled = enabled
+        if !enabled {
+            potentiallyDriftedControls.insert(.whiteBalanceTemperature)
+        }
         let cameraID = camera.id
         let request = loadRequest
 
@@ -319,7 +454,9 @@ final class CameraViewModel {
             do {
                 try device.setWhiteBalanceAuto(enabled)
             } catch {
+                #if DEBUG
                 print("[UVC] setWhiteBalanceAuto failed: \(error)")
+                #endif
                 Task { @MainActor [weak self] in
                     guard let self, request?.isCancelled == false, self.selectedCamera?.id == cameraID else { return }
                     self.whiteBalanceAutoEnabled = !enabled
@@ -331,8 +468,12 @@ final class CameraViewModel {
     func setFocusAuto(_ enabled: Bool) {
         guard let camera = selectedCamera,
               let device = camera.uvcDevice,
-              focusAutoSupported else { return }
+              focusAutoSupported,
+              focusAutoEnabled != enabled else { return }
         focusAutoEnabled = enabled
+        if !enabled {
+            potentiallyDriftedControls.insert(.focusAbsolute)
+        }
         let cameraID = camera.id
         let request = loadRequest
 
@@ -341,7 +482,9 @@ final class CameraViewModel {
             do {
                 try device.setFocusAuto(enabled)
             } catch {
+                #if DEBUG
                 print("[UVC] setFocusAuto failed: \(error)")
+                #endif
                 Task { @MainActor [weak self] in
                     guard let self, request?.isCancelled == false, self.selectedCamera?.id == cameraID else { return }
                     self.focusAutoEnabled = !enabled
@@ -465,14 +608,59 @@ private final class CameraLoadRequest: @unchecked Sendable {
     private var cancelled = false
 
     var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
+        lock.withLock { cancelled }
     }
 
     func cancel() {
-        lock.lock()
-        cancelled = true
-        lock.unlock()
+        lock.withLock { cancelled = true }
+    }
+}
+
+/// Thread-safe in-memory cache of static hardware ranges and probed capabilities per device identity.
+private final class DeviceCapabilityCache: @unchecked Sendable {
+    struct Entry: Sendable {
+        var ranges: [UVCControl: UVCControlRange] = [:]
+        var unsupportedControls: Set<UVCControl> = []
+        var unadvertisedAESupported: Bool?
+        var unadvertisedWBSupported: Bool?
+        var unadvertisedFocusSupported: Bool?
+    }
+
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+
+    func entry(for identity: String) -> Entry? {
+        guard !identity.isEmpty else { return nil }
+        return lock.withLock { entries[identity] }
+    }
+
+    func store(_ entry: Entry, for identity: String) {
+        guard !identity.isEmpty else { return }
+        lock.withLock { entries[identity] = entry }
+    }
+}
+
+/// Coalesces rapid per-control write requests so only the latest value is transmitted over USB.
+private final class WriteCoalescer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var generations: [UVCControl: UInt64] = [:]
+    private var counter: UInt64 = 0
+
+    func nextGeneration(for control: UVCControl) -> UInt64 {
+        lock.withLock {
+            counter &+= 1
+            generations[control] = counter
+            return counter
+        }
+    }
+
+    func isLatest(_ generation: UInt64, for control: UVCControl) -> Bool {
+        lock.withLock { generations[control] == generation }
+    }
+
+    func invalidateAll() {
+        lock.withLock {
+            generations.removeAll(keepingCapacity: true)
+        }
     }
 }

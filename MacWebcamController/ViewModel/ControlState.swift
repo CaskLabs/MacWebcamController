@@ -1,7 +1,8 @@
 import Foundation
+import Observation
 
 /// State for a single UVC control — current value, range, and capabilities.
-struct ControlState: Sendable {
+struct ControlState: Sendable, Equatable {
     var range: UVCControlRange {
         get {
             UVCControlRange(minimum: minimum, maximum: maximum,
@@ -24,4 +25,15 @@ struct ControlState: Sendable {
     var isAutoSupported: Bool = false
     var isAutoEnabled: Bool = false
     var error: String?
+}
+
+/// Per-control observable container so updating one control invalidates only its own view.
+@Observable
+@MainActor
+final class ControlStateBox {
+    var state: ControlState
+
+    init(_ state: ControlState = ControlState()) {
+        self.state = state
+    }
 }

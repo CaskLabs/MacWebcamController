@@ -5,38 +5,56 @@ import IOUSBHost
 
 enum UVCValueCodec {
     static func decode(_ data: Data, signed: Bool) -> Int {
-        switch data.count {
-        case 1: return signed ? Int(Int8(bitPattern: data[0])) : Int(data[0])
+        data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return 0 }
+            return decode(bytes: base, count: rawBuffer.count, signed: signed)
+        }
+    }
+
+    static func decode(bytes: UnsafeRawPointer, count: Int, signed: Bool) -> Int {
+        let ptr = bytes.assumingMemoryBound(to: UInt8.self)
+        switch count {
+        case 1:
+            return signed ? Int(Int8(bitPattern: ptr[0])) : Int(ptr[0])
         case 2:
-            let value = UInt16(data[0]) | (UInt16(data[1]) << 8)
+            let value = UInt16(ptr[0]) | (UInt16(ptr[1]) << 8)
             return signed ? Int(Int16(bitPattern: value)) : Int(value)
         case 4:
-            let value = UInt32(data[0]) | (UInt32(data[1]) << 8)
-                | (UInt32(data[2]) << 16) | (UInt32(data[3]) << 24)
+            let value = UInt32(ptr[0]) | (UInt32(ptr[1]) << 8)
+                | (UInt32(ptr[2]) << 16) | (UInt32(ptr[3]) << 24)
             return signed ? Int(Int32(bitPattern: value)) : Int(value)
-        default: return 0
+        default:
+            return 0
         }
     }
 
     static func encode(_ value: Int, length: Int) -> Data {
         var data = Data(count: length)
+        data.withUnsafeMutableBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+            encode(value, into: base, length: length)
+        }
+        return data
+    }
+
+    static func encode(_ value: Int, into bytes: UnsafeMutableRawPointer, length: Int) {
+        let ptr = bytes.assumingMemoryBound(to: UInt8.self)
         switch length {
         case 1:
-            data[0] = UInt8(truncatingIfNeeded: value)
+            ptr[0] = UInt8(truncatingIfNeeded: value)
         case 2:
             let encoded = UInt16(truncatingIfNeeded: value)
-            data[0] = UInt8(encoded & 0xFF)
-            data[1] = UInt8(encoded >> 8)
+            ptr[0] = UInt8(encoded & 0xFF)
+            ptr[1] = UInt8(encoded >> 8)
         case 4:
             let encoded = UInt32(truncatingIfNeeded: value)
-            data[0] = UInt8(encoded & 0xFF)
-            data[1] = UInt8((encoded >> 8) & 0xFF)
-            data[2] = UInt8((encoded >> 16) & 0xFF)
-            data[3] = UInt8((encoded >> 24) & 0xFF)
+            ptr[0] = UInt8(encoded & 0xFF)
+            ptr[1] = UInt8((encoded >> 8) & 0xFF)
+            ptr[2] = UInt8((encoded >> 16) & 0xFF)
+            ptr[3] = UInt8((encoded >> 24) & 0xFF)
         default:
             break
         }
-        return data
     }
 }
 
@@ -97,6 +115,10 @@ extension CameraControlling {
     func getValue(for control: UVCControl) throws -> Int {
         try getValue(for: control, request: .getCurrent)
     }
+
+    func getRange(for control: UVCControl, currentValue: Int?) throws -> UVCControlRange {
+        try getRange(for: control)
+    }
 }
 
 /// Communicates with a UVC camera over USB using IOUSBHostDevice.
@@ -108,6 +130,8 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
     let vendorID: UInt16
     let productID: UInt16
     let serialNumber: String?
+    /// Kernel IOKit registry entry ID of the parent USB device node for safe handle reuse across refreshes.
+    let registryEntryID: UInt64
 
     /// Port-independent identity only when the camera supplies a serial number.
     var persistentIdentity: String? {
@@ -127,8 +151,12 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
     private(set) var supportedPUControls: UInt32 = 0
     private(set) var supportedCTControls: UInt32 = 0
 
+    private let cacheLock = NSLock()
+    private var cachedAutoExposureSupportedModes: UInt8?
+
     init(hostDevice: IOUSBHostDevice, vcInterfaceNumber: UInt8, name: String,
-         locationID: UInt32, vendorID: UInt16, productID: UInt16, serialNumber: String? = nil) {
+         locationID: UInt32, vendorID: UInt16, productID: UInt16,
+         serialNumber: String? = nil, registryEntryID: UInt64 = 0) {
         self.hostDevice = hostDevice
         self.vcInterfaceNumber = vcInterfaceNumber
         self.name = name
@@ -136,6 +164,7 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
         self.vendorID = vendorID
         self.productID = productID
         self.serialNumber = serialNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.registryEntryID = registryEntryID
     }
 
     deinit {
@@ -199,6 +228,8 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
 
     // MARK: - Core Control Request
 
+    private static let controlRequestTimeout: TimeInterval = 1.0
+
     /// Sends a raw UVC class-specific control request on the device's default control endpoint.
     private func sendRaw(
         bmRequestType: UInt8, bRequest: UInt8,
@@ -213,13 +244,14 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
         req.wLength = UInt16(data.length)
 
         var bytesTransferred: UInt = 0
-        try hostDevice.__send(req, data: data, bytesTransferred: &bytesTransferred, completionTimeout: 5.0)
+        try hostDevice.__send(req, data: data, bytesTransferred: &bytesTransferred,
+                              completionTimeout: Self.controlRequestTimeout)
         if bmRequestType & 0x80 != 0, bytesTransferred != UInt(data.length) {
             throw UVCDeviceError.invalidResponseLength(expected: data.length, actual: Int(bytesTransferred))
         }
     }
 
-    private func sendRequest(_ request: UVCRequest, control: UVCControl, dataLength: Int? = nil) throws -> Data {
+    private func sendRequestBuffer(_ request: UVCRequest, control: UVCControl, dataLength: Int? = nil) throws -> NSMutableData {
         let length = dataLength ?? control.dataLength
         let unitID = unitID(for: control)
         let wValue = UInt16(control.selector) << 8
@@ -232,25 +264,24 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
         } catch {
             throw UVCDeviceError.requestFailed(request, control, error)
         }
-        return mutableData as Data
+        return mutableData
     }
-
-    // MARK: - Value Conversion
 
     // MARK: - Public Slider Controls
 
     func getValue(for control: UVCControl, request: UVCRequest = .getCurrent) throws -> Int {
-        let data = try sendRequest(request, control: control)
-        return UVCValueCodec.decode(data, signed: control.isSigned)
+        let buffer = try sendRequestBuffer(request, control: control)
+        return UVCValueCodec.decode(bytes: buffer.bytes, count: buffer.length, signed: control.isSigned)
     }
 
     func setValue(_ value: Int, for control: UVCControl) throws {
-        let payload = UVCValueCodec.encode(value, length: control.dataLength)
+        let length = control.dataLength
         let unitID = unitID(for: control)
         let wValue = UInt16(control.selector) << 8
         let wIndex = (UInt16(unitID) << 8) | UInt16(vcInterfaceNumber)
 
-        let mutableData = NSMutableData(data: payload)
+        let mutableData = NSMutableData(length: length) ?? NSMutableData()
+        UVCValueCodec.encode(value, into: mutableData.mutableBytes, length: length)
         do {
             try sendRaw(bmRequestType: UVCRequest.setCurrent.bmRequestType,
                         bRequest: UVCRequest.setCurrent.rawValue,
@@ -261,14 +292,18 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
     }
 
     func getRange(for control: UVCControl) throws -> UVCControlRange {
-        try UVCControlRange.read(for: control) { request in
+        try getRange(for: control, currentValue: nil)
+    }
+
+    func getRange(for control: UVCControl, currentValue: Int?) throws -> UVCControlRange {
+        try UVCControlRange.read(for: control, currentValue: currentValue) { request in
             try getValue(for: control, request: request)
         }
     }
 
     func getInfo(for control: UVCControl) throws -> UVCInfoCapabilities {
-        let data = try sendRequest(.getInfo, control: control, dataLength: 1)
-        return UVCInfoCapabilities(rawValue: data[0])
+        let buffer = try sendRequestBuffer(.getInfo, control: control, dataLength: 1)
+        return UVCInfoCapabilities(rawValue: buffer.bytes.load(as: UInt8.self))
     }
 
     // MARK: - Auto Exposure Mode (CT selector 0x02)
@@ -285,9 +320,7 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
         } catch {
             throw UVCDeviceError.rawRequestFailed("GET_CUR Auto Exposure Mode", error)
         }
-        var byte: UInt8 = 0
-        data.getBytes(&byte, length: 1)
-        return Int(byte)
+        return Int(data.bytes.load(as: UInt8.self))
     }
 
     func setAutoExposureMode(_ mode: Int) throws {
@@ -305,21 +338,26 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
     }
 
     /// Queries the bitmask of supported Auto-Exposure modes via GET_RES on CT selector 0x02.
+    /// Result is cached per device since supported modes are static hardware capabilities.
     /// Bit 0: Manual (1), Bit 1: Auto (2), Bit 2: Shutter Priority (4), Bit 3: Aperture Priority (8).
     func getAutoExposureSupportedModes() -> UInt8 {
+        if let cached = cacheLock.withLock({ cachedAutoExposureSupportedModes }) {
+            return cached
+        }
         let wValue = UInt16(0x02) << 8
         let wIndex = (UInt16(cameraTerminalID) << 8) | UInt16(vcInterfaceNumber)
         let data = NSMutableData(length: 1) ?? NSMutableData()
+        let result: UInt8
         do {
             try sendRaw(bmRequestType: UVCRequest.getResolution.bmRequestType,
                         bRequest: UVCRequest.getResolution.rawValue,
                         wValue: wValue, wIndex: wIndex, data: data)
-            var byte: UInt8 = 0
-            data.getBytes(&byte, length: 1)
-            return byte
+            result = data.bytes.load(as: UInt8.self)
         } catch {
-            return 0
+            result = 0
         }
+        cacheLock.withLock { cachedAutoExposureSupportedModes = result }
+        return result
     }
 
     /// Sets Auto Exposure on or off using the best supported mode.
@@ -366,9 +404,7 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
         } catch {
             throw UVCDeviceError.rawRequestFailed("GET_CUR Focus Auto", error)
         }
-        var byte: UInt8 = 0
-        data.getBytes(&byte, length: 1)
-        return byte != 0
+        return data.bytes.load(as: UInt8.self) != 0
     }
 
     func setFocusAuto(_ enabled: Bool) throws {
@@ -398,9 +434,7 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
         } catch {
             throw UVCDeviceError.rawRequestFailed("GET_CUR WB Auto", error)
         }
-        var byte: UInt8 = 0
-        data.getBytes(&byte, length: 1)
-        return byte != 0
+        return data.bytes.load(as: UInt8.self) != 0
     }
 
     func setWhiteBalanceAuto(_ enabled: Bool) throws {
