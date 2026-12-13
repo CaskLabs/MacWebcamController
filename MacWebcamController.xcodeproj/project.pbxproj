@@ -39,6 +39,19 @@
 		A100000025 /* CameraDiagnosticsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000028 /* CameraDiagnosticsViewModel.swift */; };
 		A100000026 /* DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000029 /* DiagnosticsView.swift */; };
 		A100000027 /* AppTextSize.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000030 /* AppTextSize.swift */; };
+		A100000051 /* AutomationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000051 /* AutomationModels.swift */; };
+		A100000052 /* CLICommandParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000052 /* CLICommandParser.swift */; };
+		A100000053 /* AutomationIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000053 /* AutomationIPC.swift */; };
+		A100000054 /* CameraAutomationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000054 /* CameraAutomationService.swift */; };
+		A100000055 /* AutomationURLRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000055 /* AutomationURLRouter.swift */; };
+		A100000056 /* GlobalShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000056 /* GlobalShortcuts.swift */; };
+		A100000057 /* AppIntentsSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000057 /* AppIntentsSupport.swift */; };
+		A100000058 /* IntegrationPackExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000058 /* IntegrationPackExporter.swift */; };
+		A100000059 /* WidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000059 /* WidgetSnapshotStore.swift */; };
+		A100000060 /* ShortcutRecorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000060 /* ShortcutRecorderView.swift */; };
+		A100000061 /* AutomationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000061 /* AutomationSettingsView.swift */; };
+		A100000070 /* mwc in Embed CLI Tool */ = {isa = PBXBuildFile; fileRef = B300000001 /* mwc */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		A100000071 /* MacWebcamWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B400000001 /* MacWebcamWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A200000001 /* UVCDescriptorParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000001 /* UVCDescriptorParserTests.swift */; };
 		A200000002 /* UVCValueCodecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000002 /* UVCValueCodecTests.swift */; };
 		A200000003 /* SettingsPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000003 /* SettingsPersistenceTests.swift */; };
@@ -49,6 +62,34 @@
 		A200000009 /* UVCControlProberTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000009 /* UVCControlProberTests.swift */; };
 		A200000010 /* CameraDiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000010 /* CameraDiagnosticsTests.swift */; };
 		A200000011 /* AppTextSizeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000011 /* AppTextSizeTests.swift */; };
+		A200000012 /* AutomationModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000012 /* AutomationModelsTests.swift */; };
+		A200000013 /* CameraAutomationServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000013 /* CameraAutomationServiceTests.swift */; };
+		A200000014 /* AutomationIPCTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000014 /* AutomationIPCTests.swift */; };
+		A200000015 /* GlobalShortcutsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000015 /* GlobalShortcutsTests.swift */; };
+		A200000016 /* IntegrationPackExporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000016 /* IntegrationPackExporterTests.swift */; };
+		A200000017 /* AppIntentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000017 /* AppIntentsTests.swift */; };
+		A300000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = B300000002 /* main.swift */; };
+		A300000002 /* DirectUVCExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B300000003 /* DirectUVCExecutor.swift */; };
+		A300000003 /* AutomationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000051 /* AutomationModels.swift */; };
+		A300000004 /* CLICommandParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000052 /* CLICommandParser.swift */; };
+		A300000005 /* AutomationIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000053 /* AutomationIPC.swift */; };
+		A300000006 /* UVCConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000016 /* UVCConstants.swift */; };
+		A300000007 /* UVCControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000006 /* UVCControl.swift */; };
+		A300000008 /* UVCDescriptorParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000018 /* UVCDescriptorParser.swift */; };
+		A300000009 /* UVCDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000017 /* UVCDevice.swift */; };
+		A300000010 /* UVCDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000019 /* UVCDeviceDiscovery.swift */; };
+		A300000011 /* CameraPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000043 /* CameraPreset.swift */; };
+		A300000012 /* SettingsPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000022 /* SettingsPersistence.swift */; };
+		A300000013 /* CameraDiagnosticsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000026 /* CameraDiagnosticsModels.swift */; };
+		A300000014 /* CameraInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000008 /* CameraInfo.swift */; };
+		A300000015 /* CameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000007 /* CameraManager.swift */; };
+		A300000016 /* UVCControlProber.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000023 /* UVCControlProber.swift */; };
+		A300000017 /* ControlState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000010 /* ControlState.swift */; };
+		A300000020 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B100000012 /* AVFoundation.framework */; };
+		A300000021 /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B100000013 /* IOKit.framework */; };
+		A300000022 /* IOUSBHost.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B100000021 /* IOUSBHost.framework */; };
+		A400000001 /* MacWebcamPresetsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000002 /* MacWebcamPresetsWidget.swift */; };
+		A400000002 /* WidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000059 /* WidgetSnapshotStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -59,7 +100,46 @@
 			remoteGlobalIDString = E100000001;
 			remoteInfo = MacWebcamController;
 		};
+		E300000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E100000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E300000001;
+			remoteInfo = mwc;
+		};
+		E400000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E100000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E400000001;
+			remoteInfo = MacWebcamWidget;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C100000004 /* Embed CLI Tool */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				A100000070 /* mwc in Embed CLI Tool */,
+			);
+			name = "Embed CLI Tool";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C100000005 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A100000071 /* MacWebcamWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		B100000001 /* MacWebcamControllerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWebcamControllerApp.swift; sourceTree = "<group>"; };
@@ -97,6 +177,17 @@
 		B100000028 /* CameraDiagnosticsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraDiagnosticsViewModel.swift; sourceTree = "<group>"; };
 		B100000029 /* DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
 		B100000030 /* AppTextSize.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTextSize.swift; sourceTree = "<group>"; };
+		B100000051 /* AutomationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationModels.swift; sourceTree = "<group>"; };
+		B100000052 /* CLICommandParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLICommandParser.swift; sourceTree = "<group>"; };
+		B100000053 /* AutomationIPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationIPC.swift; sourceTree = "<group>"; };
+		B100000054 /* CameraAutomationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraAutomationService.swift; sourceTree = "<group>"; };
+		B100000055 /* AutomationURLRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationURLRouter.swift; sourceTree = "<group>"; };
+		B100000056 /* GlobalShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcuts.swift; sourceTree = "<group>"; };
+		B100000057 /* AppIntentsSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIntentsSupport.swift; sourceTree = "<group>"; };
+		B100000058 /* IntegrationPackExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntegrationPackExporter.swift; sourceTree = "<group>"; };
+		B100000059 /* WidgetSnapshotStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotStore.swift; sourceTree = "<group>"; };
+		B100000060 /* ShortcutRecorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutRecorderView.swift; sourceTree = "<group>"; };
+		B100000061 /* AutomationSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationSettingsView.swift; sourceTree = "<group>"; };
 		B200000001 /* UVCDescriptorParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCDescriptorParserTests.swift; sourceTree = "<group>"; };
 		B200000002 /* UVCValueCodecTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCValueCodecTests.swift; sourceTree = "<group>"; };
 		B200000003 /* SettingsPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPersistenceTests.swift; sourceTree = "<group>"; };
@@ -108,6 +199,19 @@
 		B200000009 /* UVCControlProberTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCControlProberTests.swift; sourceTree = "<group>"; };
 		B200000010 /* CameraDiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraDiagnosticsTests.swift; sourceTree = "<group>"; };
 		B200000011 /* AppTextSizeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTextSizeTests.swift; sourceTree = "<group>"; };
+		B200000012 /* AutomationModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationModelsTests.swift; sourceTree = "<group>"; };
+		B200000013 /* CameraAutomationServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraAutomationServiceTests.swift; sourceTree = "<group>"; };
+		B200000014 /* AutomationIPCTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationIPCTests.swift; sourceTree = "<group>"; };
+		B200000015 /* GlobalShortcutsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcutsTests.swift; sourceTree = "<group>"; };
+		B200000016 /* IntegrationPackExporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntegrationPackExporterTests.swift; sourceTree = "<group>"; };
+		B200000017 /* AppIntentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIntentsTests.swift; sourceTree = "<group>"; };
+		B300000001 /* mwc */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = mwc; sourceTree = BUILT_PRODUCTS_DIR; };
+		B300000002 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		B300000003 /* DirectUVCExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectUVCExecutor.swift; sourceTree = "<group>"; };
+		B400000001 /* MacWebcamWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MacWebcamWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B400000002 /* MacWebcamPresetsWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWebcamPresetsWidget.swift; sourceTree = "<group>"; };
+		B400000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B400000004 /* MacWebcamWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacWebcamWidget.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -128,6 +232,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C300000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A300000020 /* AVFoundation.framework in Frameworks */,
+				A300000021 /* IOKit.framework in Frameworks */,
+				A300000022 /* IOUSBHost.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C400000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -135,6 +256,8 @@
 			isa = PBXGroup;
 			children = (
 				D100000002 /* MacWebcamController */,
+				D300000001 /* MacWebcamCLI */,
+				D400000001 /* MacWebcamWidget */,
 				D200000001 /* MacWebcamControllerTests */,
 				D100000008 /* Frameworks */,
 				D100000009 /* Products */,
@@ -149,6 +272,7 @@
 				B100000015 /* MacWebcamController.entitlements */,
 				B100000011 /* Assets.xcassets */,
 				D100000003 /* Views */,
+				D100000011 /* Automation */,
 				D100000004 /* UVC */,
 				D100000010 /* Diagnostics */,
 				D100000005 /* Camera */,
@@ -171,8 +295,26 @@
 				B100000025 /* SettingsView.swift */,
 				B100000029 /* DiagnosticsView.swift */,
 				B100000030 /* AppTextSize.swift */,
+				B100000060 /* ShortcutRecorderView.swift */,
+				B100000061 /* AutomationSettingsView.swift */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		D100000011 /* Automation */ = {
+			isa = PBXGroup;
+			children = (
+				B100000051 /* AutomationModels.swift */,
+				B100000052 /* CLICommandParser.swift */,
+				B100000053 /* AutomationIPC.swift */,
+				B100000054 /* CameraAutomationService.swift */,
+				B100000055 /* AutomationURLRouter.swift */,
+				B100000056 /* GlobalShortcuts.swift */,
+				B100000057 /* AppIntentsSupport.swift */,
+				B100000058 /* IntegrationPackExporter.swift */,
+				B100000059 /* WidgetSnapshotStore.swift */,
+			);
+			path = Automation;
 			sourceTree = "<group>";
 		};
 		D100000004 /* UVC */ = {
@@ -242,6 +384,8 @@
 			children = (
 				B100000020 /* MacWebcamController.app */,
 				B200000005 /* MacWebcamControllerTests.xctest */,
+				B300000001 /* mwc */,
+				B400000001 /* MacWebcamWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -259,8 +403,33 @@
 				B200000009 /* UVCControlProberTests.swift */,
 				B200000010 /* CameraDiagnosticsTests.swift */,
 				B200000011 /* AppTextSizeTests.swift */,
+				B200000012 /* AutomationModelsTests.swift */,
+				B200000013 /* CameraAutomationServiceTests.swift */,
+				B200000014 /* AutomationIPCTests.swift */,
+				B200000015 /* GlobalShortcutsTests.swift */,
+				B200000016 /* IntegrationPackExporterTests.swift */,
+				B200000017 /* AppIntentsTests.swift */,
 			);
 			path = MacWebcamControllerTests;
+			sourceTree = "<group>";
+		};
+		D300000001 /* MacWebcamCLI */ = {
+			isa = PBXGroup;
+			children = (
+				B300000002 /* main.swift */,
+				B300000003 /* DirectUVCExecutor.swift */,
+			);
+			path = MacWebcamCLI;
+			sourceTree = "<group>";
+		};
+		D400000001 /* MacWebcamWidget */ = {
+			isa = PBXGroup;
+			children = (
+				B400000002 /* MacWebcamPresetsWidget.swift */,
+				B400000003 /* Info.plist */,
+				B400000004 /* MacWebcamWidget.entitlements */,
+			);
+			path = MacWebcamWidget;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -273,10 +442,14 @@
 				C100000002 /* Sources */,
 				C100000001 /* Frameworks */,
 				C100000003 /* Resources */,
+				C100000004 /* Embed CLI Tool */,
+				C100000005 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E300000002 /* PBXTargetDependency */,
+				E400000002 /* PBXTargetDependency */,
 			);
 			name = MacWebcamController;
 			productName = MacWebcamController;
@@ -301,6 +474,39 @@
 			productReference = B200000005 /* MacWebcamControllerTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		E300000001 /* mwc */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F300000001 /* Build configuration list for PBXNativeTarget "mwc" */;
+			buildPhases = (
+				C300000002 /* Sources */,
+				C300000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = mwc;
+			productName = mwc;
+			productReference = B300000001 /* mwc */;
+			productType = "com.apple.product-type.tool";
+		};
+		E400000001 /* MacWebcamWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F400000001 /* Build configuration list for PBXNativeTarget "MacWebcamWidget" */;
+			buildPhases = (
+				C400000002 /* Sources */,
+				C400000001 /* Frameworks */,
+				C400000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MacWebcamWidget;
+			productName = MacWebcamWidget;
+			productReference = B400000001 /* MacWebcamWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -317,6 +523,12 @@
 					E200000001 = {
 						CreatedOnToolsVersion = 26.0;
 						TestTargetID = E100000001;
+					};
+					E300000001 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					E400000001 = {
+						CreatedOnToolsVersion = 26.0;
 					};
 				};
 			};
@@ -335,6 +547,8 @@
 			targets = (
 				E100000001 /* MacWebcamController */,
 				E200000001 /* MacWebcamControllerTests */,
+				E300000001 /* mwc */,
+				E400000001 /* MacWebcamWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -349,6 +563,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C200000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C400000003 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -390,6 +611,17 @@
 				A100000025 /* CameraDiagnosticsViewModel.swift in Sources */,
 				A100000026 /* DiagnosticsView.swift in Sources */,
 				A100000027 /* AppTextSize.swift in Sources */,
+				A100000051 /* AutomationModels.swift in Sources */,
+				A100000052 /* CLICommandParser.swift in Sources */,
+				A100000053 /* AutomationIPC.swift in Sources */,
+				A100000054 /* CameraAutomationService.swift in Sources */,
+				A100000055 /* AutomationURLRouter.swift in Sources */,
+				A100000056 /* GlobalShortcuts.swift in Sources */,
+				A100000057 /* AppIntentsSupport.swift in Sources */,
+				A100000058 /* IntegrationPackExporter.swift in Sources */,
+				A100000059 /* WidgetSnapshotStore.swift in Sources */,
+				A100000060 /* ShortcutRecorderView.swift in Sources */,
+				A100000061 /* AutomationSettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -407,6 +639,45 @@
 				A200000009 /* UVCControlProberTests.swift in Sources */,
 				A200000010 /* CameraDiagnosticsTests.swift in Sources */,
 				A200000011 /* AppTextSizeTests.swift in Sources */,
+				A200000012 /* AutomationModelsTests.swift in Sources */,
+				A200000013 /* CameraAutomationServiceTests.swift in Sources */,
+				A200000014 /* AutomationIPCTests.swift in Sources */,
+				A200000015 /* GlobalShortcutsTests.swift in Sources */,
+				A200000016 /* IntegrationPackExporterTests.swift in Sources */,
+				A200000017 /* AppIntentsTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C300000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A300000001 /* main.swift in Sources */,
+				A300000002 /* DirectUVCExecutor.swift in Sources */,
+				A300000003 /* AutomationModels.swift in Sources */,
+				A300000004 /* CLICommandParser.swift in Sources */,
+				A300000005 /* AutomationIPC.swift in Sources */,
+				A300000006 /* UVCConstants.swift in Sources */,
+				A300000007 /* UVCControl.swift in Sources */,
+				A300000008 /* UVCDescriptorParser.swift in Sources */,
+				A300000009 /* UVCDevice.swift in Sources */,
+				A300000010 /* UVCDeviceDiscovery.swift in Sources */,
+				A300000011 /* CameraPreset.swift in Sources */,
+				A300000012 /* SettingsPersistence.swift in Sources */,
+				A300000013 /* CameraDiagnosticsModels.swift in Sources */,
+				A300000014 /* CameraInfo.swift in Sources */,
+				A300000015 /* CameraManager.swift in Sources */,
+				A300000016 /* UVCControlProber.swift in Sources */,
+				A300000017 /* ControlState.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C400000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A400000001 /* MacWebcamPresetsWidget.swift in Sources */,
+				A400000002 /* WidgetSnapshotStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -417,6 +688,16 @@
 			isa = PBXTargetDependency;
 			target = E100000001 /* MacWebcamController */;
 			targetProxy = E200000003 /* PBXContainerItemProxy */;
+		};
+		E300000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E300000001 /* mwc */;
+			targetProxy = E300000003 /* PBXContainerItemProxy */;
+		};
+		E400000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E400000001 /* MacWebcamWidget */;
+			targetProxy = E400000003 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -564,6 +845,84 @@
 			};
 			name = Release;
 		};
+		F300000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = mwc;
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		F300000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = mwc;
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		F400000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = MacWebcamWidget/MacWebcamWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 4;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = MacWebcamWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Camera Presets";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.macwebcamcontroller.app.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		F400000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = MacWebcamWidget/MacWebcamWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 4;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = MacWebcamWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Camera Presets";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.macwebcamcontroller.app.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -590,6 +949,24 @@
 			buildConfigurations = (
 				F200000010 /* Debug */,
 				F200000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F300000001 /* Build configuration list for PBXNativeTarget "mwc" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F300000010 /* Debug */,
+				F300000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F400000001 /* Build configuration list for PBXNativeTarget "MacWebcamWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F400000010 /* Debug */,
+				F400000011 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

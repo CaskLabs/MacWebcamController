@@ -21,10 +21,12 @@ enum AppearanceMode: String, CaseIterable {
 
 struct SettingsView: View {
     let openDiagnostics: () -> Void
+    var openAutomation: () -> Void = {}
     @Environment(AppTextSize.self) private var textSize
     @Environment(CameraViewModel.self) private var model
     @AppStorage("appearanceMode") private var appearanceRaw: String = AppearanceMode.system.rawValue
     @AppStorage("showPreviewInMenuBar") private var showPreviewInMenuBar = false
+    @AppStorage(AutomationURLScheme.urlSchemeEnabledDefaultsKey) private var urlSchemeEnabled = true
     @State private var launchAtLogin: Bool = false
 
     private var appearance: AppearanceMode {
@@ -78,6 +80,16 @@ struct SettingsView: View {
                     }
             }
             PresetSyncSettings().id(model.selectedCameraID)
+
+            Section("Automation & Integrations") {
+                Toggle("Enable URL Scheme (macwebcamcontroller://)", isOn: $urlSchemeEnabled)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Configure Apple Shortcuts, global keyboard shortcuts, the mwc CLI, Stream Deck & Raycast packs, and the macOS Presets Widget.")
+                        .foregroundStyle(.secondary)
+                    Button("Open Automation & Integrations…", systemImage: "bolt.horizontal.circle", action: openAutomation)
+                        .help("Open Automation & Integrations (⇧⌘A)")
+                }
+            }
 
             Section("Diagnostics & Compatibility") {
                 VStack(alignment: .leading, spacing: 8) {

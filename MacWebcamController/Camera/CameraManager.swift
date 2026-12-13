@@ -21,6 +21,8 @@ final class CameraManager {
     private var discoverySession: AVCaptureDevice.DiscoverySession?
     private var refreshInProgress = false
     private var refreshPending = false
+    private var hasCompletedInitialRefresh = false
+    private var initialDiscoveryWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var pendingConnectTask: Task<Void, Never>?
     // Observers stored outside @Observable tracking so deinit can release them
     // without hitting actor-isolation restrictions.
@@ -63,6 +65,41 @@ final class CameraManager {
         authorizationStatus = status
         if status == .authorized && discoverySession == nil {
             setupDiscoverySession()
+        }
+    }
+
+    /// Waits until the first camera discovery pass completes (or times out), so cold-start
+    /// automation actions (URL scheme, Shortcuts, IPC) observe discovered cameras reliably.
+    func waitForInitialDiscovery(timeout: Duration = .seconds(3)) async {
+        checkPermissionState()
+        if hasCompletedInitialRefresh || !cameras.isEmpty { return }
+        if authorizationStatus == .denied || authorizationStatus == .restricted { return }
+        if discoverySession == nil && authorizationStatus == .authorized {
+            setupDiscoverySession()
+        }
+        guard discoverySession != nil else { return }
+
+        let waiterID = UUID()
+        let timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            self?.initialDiscoveryWaiters.removeValue(forKey: waiterID)?.resume()
+        }
+        defer { timeoutTask.cancel() }
+        await withCheckedContinuation { continuation in
+            if self.hasCompletedInitialRefresh || !self.cameras.isEmpty {
+                continuation.resume()
+            } else {
+                self.initialDiscoveryWaiters[waiterID] = continuation
+            }
+        }
+    }
+
+    private func resumeInitialDiscoveryWaiters() {
+        guard !initialDiscoveryWaiters.isEmpty else { return }
+        let waiters = Array(initialDiscoveryWaiters.values)
+        initialDiscoveryWaiters.removeAll(keepingCapacity: false)
+        for waiter in waiters {
+            waiter.resume()
         }
     }
 
@@ -193,6 +230,8 @@ final class CameraManager {
                     self.cameras = refreshedCameras
                 }
                 self.refreshInProgress = false
+                self.hasCompletedInitialRefresh = true
+                self.resumeInitialDiscoveryWaiters()
                 completion?(refreshedCameras)
 
                 if self.refreshPending {

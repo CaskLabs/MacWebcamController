@@ -19,6 +19,7 @@ final class CameraViewModel {
     private(set) var hasSupportedControls: Bool = false
     var errorMessage: String?
     var isLoading: Bool = false
+    var isAutoLocking: Bool = false
 
     // Auto-mode state
     var autoExposureEnabled: Bool = false
@@ -27,6 +28,10 @@ final class CameraViewModel {
     var whiteBalanceAutoSupported: Bool = false
     var focusAutoEnabled: Bool = false
     var focusAutoSupported: Bool = false
+
+    var hasAnyAutoModeSupported: Bool {
+        autoExposureSupported || whiteBalanceAutoSupported || focusAutoSupported
+    }
 
     // Presets
     var presets: [CameraPreset] = []
@@ -47,6 +52,7 @@ final class CameraViewModel {
     @ObservationIgnored private let failureLog = ControlFailureLog()
 
     @ObservationIgnored private var loadRequest: CameraLoadRequest?
+    @ObservationIgnored private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored let persistence: SettingsPersistence
     @ObservationIgnored private var potentiallyDriftedControls: Set<UVCControl> = []
 
@@ -127,6 +133,7 @@ final class CameraViewModel {
             #if DEBUG
             print("[ViewModel] selectCamera: no UVC device for '\(camera?.name ?? "nil")'")
             #endif
+            resumeLoadWaiters()
             return
         }
 
@@ -410,6 +417,7 @@ final class CameraViewModel {
             self.focusAutoSupported = focusAutoSupported
             self.focusAutoEnabled = focusAutoEnabled
             self.isLoading = false
+            self.resumeLoadWaiters()
             if applyDefault, let preset = self.presets.first(where: { $0.isDefault == true }) {
                 self.applyPreset(preset)
             }
@@ -679,6 +687,245 @@ final class CameraViewModel {
             autoFocus: focusAutoEnabled
         ) else { return }
         setValue(state.defaultValue, for: control)
+    }
+
+    // MARK: - Async Coordination & Auto-Lock
+
+    /// Suspends until the current camera control load completes (or times out).
+    @discardableResult
+    func waitUntilLoaded(timeout: Duration = .seconds(5)) async -> Bool {
+        if !isLoading { return true }
+        let waiterID = UUID()
+        let timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            self?.loadWaiters.removeValue(forKey: waiterID)?.resume()
+        }
+        defer { timeoutTask.cancel() }
+        await withCheckedContinuation { continuation in
+            if !self.isLoading {
+                continuation.resume()
+            } else {
+                self.loadWaiters[waiterID] = continuation
+            }
+        }
+        return !isLoading
+    }
+
+    /// Waits for all previously dispatched serial UVC I/O operations to finish.
+    func drainIOQueue() async {
+        await withCheckedContinuation { continuation in
+            ioQueue.async {
+                continuation.resume()
+            }
+        }
+    }
+
+    private func resumeLoadWaiters() {
+        guard !loadWaiters.isEmpty else { return }
+        let waiters = Array(loadWaiters.values)
+        loadWaiters.removeAll(keepingCapacity: false)
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    enum AutoLockError: Error, LocalizedError, Equatable {
+        case noCameraSelected
+        case noUVCDevice
+        case stillLoading
+        case alreadyInProgress
+        case noSupportedAutoModes
+        case cameraChanged
+
+        var errorDescription: String? {
+            switch self {
+            case .noCameraSelected:    "No camera is currently selected."
+            case .noUVCDevice:         "The selected camera does not expose USB UVC controls."
+            case .stillLoading:        "Camera controls are still loading."
+            case .alreadyInProgress:   "Auto Adjust & Lock is already running."
+            case .noSupportedAutoModes: "This camera does not support any requested automatic modes."
+            case .cameraChanged:       "Camera selection changed before Auto Adjust & Lock finished."
+            }
+        }
+    }
+
+    /// Enables supported auto modes, waits for hardware stabilization, reads back settled values,
+    /// disables auto modes, and locks the captured manual values on hardware.
+    func autoLock(
+        modes: [UVCAutoControl]? = nil,
+        settleMilliseconds: Int = 1200
+    ) async -> Result<AutomationAutoLockSummary, AutoLockError> {
+        guard let camera = selectedCamera else { return .failure(.noCameraSelected) }
+        guard let device = camera.uvcDevice else { return .failure(.noUVCDevice) }
+        guard !isLoading else { return .failure(.stillLoading) }
+        guard !isAutoLocking else { return .failure(.alreadyInProgress) }
+
+        let requestedModes = modes ?? Array(UVCAutoControl.allCases)
+        var targetModes: [UVCAutoControl] = []
+        var skippedModes: [String] = []
+        for mode in requestedModes {
+            let supported: Bool
+            switch mode {
+            case .autoExposure:     supported = autoExposureSupported
+            case .autoWhiteBalance: supported = whiteBalanceAutoSupported
+            case .autoFocus:        supported = focusAutoSupported
+            }
+            if supported {
+                targetModes.append(mode)
+            } else {
+                skippedModes.append(mode.cliName)
+            }
+        }
+        guard !targetModes.isEmpty else { return .failure(.noSupportedAutoModes) }
+
+        rememberForUndo()
+        isAutoLocking = true
+        defer { isAutoLocking = false }
+
+        let initialRequest = loadRequest
+        let cameraID = camera.id
+        let cameraName = camera.name
+        let clampedSettleMs = max(0, min(10_000, settleMilliseconds))
+        let supportedSnapshot = supportedControls
+        let rangesSnapshot = controls.mapValues(\.range)
+        let persistence = self.persistence
+        let modesToEnable = targetModes
+
+        // Phase 1: Enable requested auto modes on hardware.
+        let enableResult: (enabled: [UVCAutoControl], errors: [String]) = await withCheckedContinuation { continuation in
+            ioQueue.async {
+                var enabled: [UVCAutoControl] = []
+                var errors: [String] = []
+                for mode in modesToEnable {
+                    do {
+                        switch mode {
+                        case .autoExposure:     try device.setAutoExposure(enabled: true)
+                        case .autoWhiteBalance: try device.setWhiteBalanceAuto(true)
+                        case .autoFocus:        try device.setFocusAuto(true)
+                        }
+                        enabled.append(mode)
+                    } catch {
+                        errors.append("Enable \(mode.displayName): \(error.localizedDescription)")
+                    }
+                }
+                continuation.resume(returning: (enabled, errors))
+            }
+        }
+
+        guard loadRequest === initialRequest, selectedCamera?.id == cameraID else {
+            return .failure(.cameraChanged)
+        }
+
+        for mode in enableResult.enabled {
+            switch mode {
+            case .autoExposure:     autoExposureEnabled = true
+            case .autoWhiteBalance: whiteBalanceAutoEnabled = true
+            case .autoFocus:        focusAutoEnabled = true
+            }
+        }
+
+        // Phase 2: Allow camera hardware algorithms to converge without blocking the UI or USB queue.
+        if clampedSettleMs > 0 && !enableResult.enabled.isEmpty {
+            try? await Task.sleep(for: .milliseconds(clampedSettleMs))
+        }
+
+        guard !Task.isCancelled, loadRequest === initialRequest, selectedCamera?.id == cameraID else {
+            return .failure(.cameraChanged)
+        }
+
+        // Phase 3: Sample settled hardware values, disable auto modes, and write/lock values.
+        struct LockPhaseResult: Sendable {
+            let lockedModes: [UVCAutoControl]
+            let entries: [AutomationAutoLockEntry]
+            let finalValues: [UVCControl: Int]
+            let errors: [String]
+        }
+
+        let lockResult: LockPhaseResult = await withCheckedContinuation { continuation in
+            ioQueue.async {
+                var lockedModes: [UVCAutoControl] = []
+                var entries: [AutomationAutoLockEntry] = []
+                var finalValues: [UVCControl: Int] = [:]
+                var errors = enableResult.errors
+
+                for mode in enableResult.enabled {
+                    // Read current hardware values while settled before switching back to manual.
+                    var captured: [(UVCControl, Int)] = []
+                    for control in mode.managedControls where supportedSnapshot.contains(control) {
+                        if let current = try? device.getValue(for: control) {
+                            let target = rangesSnapshot[control]?.normalized(current) ?? current
+                            captured.append((control, target))
+                        }
+                    }
+
+                    // Disable auto mode.
+                    do {
+                        switch mode {
+                        case .autoExposure:     try device.setAutoExposure(enabled: false)
+                        case .autoWhiteBalance: try device.setWhiteBalanceAuto(false)
+                        case .autoFocus:        try device.setFocusAuto(false)
+                        }
+                    } catch {
+                        errors.append("Disable \(mode.displayName): \(error.localizedDescription)")
+                        continue
+                    }
+
+                    // Lock captured values explicitly on hardware and read back final quantized values.
+                    var lockedMap: [String: Int] = [:]
+                    for (control, target) in captured {
+                        do {
+                            try device.setValue(target, for: control)
+                            let actual = (try? device.getValue(for: control)) ?? target
+                            persistence.save(value: actual, for: control, cameraID: cameraID)
+                            finalValues[control] = actual
+                            lockedMap[control.cliName] = actual
+                        } catch {
+                            let fallback = (try? device.getValue(for: control)) ?? target
+                            finalValues[control] = fallback
+                            lockedMap[control.cliName] = fallback
+                            errors.append("Lock \(control.displayName): \(error.localizedDescription)")
+                        }
+                    }
+
+                    lockedModes.append(mode)
+                    entries.append(AutomationAutoLockEntry(mode: mode.cliName, lockedValues: lockedMap))
+                }
+
+                continuation.resume(returning: LockPhaseResult(
+                    lockedModes: lockedModes,
+                    entries: entries,
+                    finalValues: finalValues,
+                    errors: errors
+                ))
+            }
+        }
+
+        guard loadRequest === initialRequest, selectedCamera?.id == cameraID else {
+            return .failure(.cameraChanged)
+        }
+
+        applyingSnapshot = true
+        defer { applyingSnapshot = false }
+        for mode in lockResult.lockedModes {
+            switch mode {
+            case .autoExposure:     autoExposureEnabled = false
+            case .autoWhiteBalance: whiteBalanceAutoEnabled = false
+            case .autoFocus:        focusAutoEnabled = false
+            }
+        }
+        for (control, value) in lockResult.finalValues {
+            potentiallyDriftedControls.remove(control)
+            updateSingleControl(control, value: value, error: .some(nil))
+        }
+
+        return .success(AutomationAutoLockSummary(
+            cameraID: cameraID,
+            cameraName: cameraName,
+            settleMilliseconds: clampedSettleMs,
+            lockedModes: lockResult.entries,
+            skippedModes: skippedModes,
+            errors: lockResult.errors
+        ))
     }
 
 }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -166,6 +167,23 @@ struct PresetsSection: View {
                 Button("Update from Camera") { model.savePreset(preset, capture: true) }
                     .disabled(model.availableGroups.allSatisfy { !preset.scope.contains($0) })
                 Button("Duplicate") { model.savePreset(preset.duplicate(), capture: false) }
+                Divider()
+                Button("Copy Automation URL") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(
+                        AutomationCommandFormatter.urlString(for: preset, cameraName: model.selectedCamera?.name),
+                        forType: .string
+                    )
+                }
+                Button("Copy CLI Command") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(
+                        AutomationCommandFormatter.cliCommand(for: preset, cameraName: model.selectedCamera?.name),
+                        forType: .string
+                    )
+                }
                 Divider()
                 Button("Move Up") { move(preset.id, by: -1) }.disabled(model.presets.first?.id == preset.id)
                 Button("Move Down") { move(preset.id, by: 1) }.disabled(model.presets.last?.id == preset.id)
