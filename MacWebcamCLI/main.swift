@@ -1,7 +1,9 @@
 import Foundation
 
 enum CLIAppInfo {
-    static let version = "0.4.0"
+    static var version: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
+    }
 }
 
 private func writeStderr(_ text: String) {
