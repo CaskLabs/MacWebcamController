@@ -5,7 +5,7 @@ struct ControlSliderView<Accessory: View>: View {
     @Environment(\.isEnabled) private var isEnabled
 
     let control: UVCControl
-    let state: ControlState
+    let box: ControlStateBox
     var onValueChanged: (Int) -> Void
     var isSliderDisabled: Bool
     var accessory: Accessory
@@ -13,23 +13,29 @@ struct ControlSliderView<Accessory: View>: View {
     // Local state tracks the slider position immediately — no waiting for ViewModel round-trip.
     @State private var localValue: Double = 0
     @State private var isDragging = false
-    @State private var debounceTask: Task<Void, Never>?
+    @State private var lastSentValue: Int?
+    @State private var lastSentTime: ContinuousClock.Instant?
+    @State private var pendingValue: Int?
+    @State private var throttleTask: Task<Void, Never>?
+
+    private var state: ControlState { box.state }
 
     init(
         control: UVCControl,
-        state: ControlState,
+        box: ControlStateBox,
         onValueChanged: @escaping (Int) -> Void,
         isSliderDisabled: Bool = false,
         @ViewBuilder accessory: () -> Accessory
     ) {
         self.control = control
-        self.state = state
+        self.box = box
         self.onValueChanged = onValueChanged
         self.isSliderDisabled = isSliderDisabled
         self.accessory = accessory()
     }
 
     var body: some View {
+        let currentState = state
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(control.displayName)
@@ -43,20 +49,26 @@ struct ControlSliderView<Accessory: View>: View {
 
             HStack(spacing: 8) {
                 Group {
-                    if state.isSupported && state.maximum > state.minimum {
+                    if currentState.isSupported && currentState.maximum > currentState.minimum {
                         DoubleClickSlider(
                             value: $localValue,
-                            in: Double(state.minimum)...Double(state.maximum),
-                            resolution: Double(max(1, state.resolution)),
+                            in: Double(currentState.minimum)...Double(currentState.maximum),
+                            resolution: Double(max(1, currentState.resolution)),
                             accessibilityLabel: control.displayName,
                             onEditingChanged: { editing in
                                 isDragging = editing
                                 if !editing {
-                                    // Dragging ended — flush immediately without waiting for debounce
-                                    debounceTask?.cancel()
+                                    // Dragging ended — flush immediately if value differs from last sent
+                                    throttleTask?.cancel()
+                                    throttleTask = nil
+                                    pendingValue = nil
                                     let snapped = snapToValidValue(localValue)
                                     localValue = Double(snapped)
-                                    onValueChanged(snapped)
+                                    if snapped != lastSentValue {
+                                        lastSentValue = snapped
+                                        lastSentTime = ContinuousClock.now
+                                        onValueChanged(snapped)
+                                    }
                                 }
                             },
                             onDoubleClick: {
@@ -79,24 +91,28 @@ struct ControlSliderView<Accessory: View>: View {
                 accessory
             }
 
-            if let error = state.error {
+            if let error = currentState.error {
                 Text(error)
                     .font(.caption2)
                     .foregroundStyle(.red)
             }
         }
-        .opacity(state.isSupported ? 1.0 : 0.4)
+        .opacity(currentState.isSupported ? 1.0 : 0.4)
         .onAppear {
-            localValue = Double(state.currentValue)
+            localValue = Double(currentState.currentValue)
+            lastSentValue = currentState.currentValue
         }
         .onDisappear {
-            debounceTask?.cancel()
+            throttleTask?.cancel()
+            throttleTask = nil
+            pendingValue = nil
             isDragging = false
         }
-        .onChange(of: state.currentValue) { _, newValue in
+        .onChange(of: currentState.currentValue) { _, newValue in
             // Sync from ViewModel only when not dragging (preset applied, initial load, etc.)
             guard !isDragging else { return }
             localValue = Double(newValue)
+            lastSentValue = newValue
         }
     }
 
@@ -109,26 +125,56 @@ struct ControlSliderView<Accessory: View>: View {
     private func resetToDefault() {
         guard isEnabled && !isSliderDisabled else { return }
 
-        debounceTask?.cancel()
+        throttleTask?.cancel()
+        throttleTask = nil
+        pendingValue = nil
         let defaultValue = snapToValidValue(Double(state.defaultValue))
         localValue = Double(defaultValue)
+        lastSentValue = defaultValue
+        lastSentTime = ContinuousClock.now
         onValueChanged(defaultValue)
     }
 
+    /// Leading + trailing 16ms throttle so continuous drags update the camera smoothly
+    /// at up to ~60Hz with zero initial delay and no redundant task churn.
     @MainActor
     private func scheduleUpdate(_ value: Int) {
-        debounceTask?.cancel()
-        debounceTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !Task.isCancelled else { return }
+        guard value != lastSentValue else {
+            pendingValue = nil
+            return
+        }
+        let now = ContinuousClock.now
+        let minInterval = Duration.milliseconds(16)
+        if let lastTime = lastSentTime, now - lastTime < minInterval {
+            pendingValue = value
+            if throttleTask == nil {
+                let remaining = minInterval - (now - lastTime)
+                throttleTask = Task { @MainActor in
+                    try? await Task.sleep(for: remaining)
+                    throttleTask = nil
+                    guard !Task.isCancelled, let pending = pendingValue else { return }
+                    pendingValue = nil
+                    if pending != lastSentValue {
+                        lastSentValue = pending
+                        lastSentTime = ContinuousClock.now
+                        onValueChanged(pending)
+                    }
+                }
+            }
+        } else {
+            throttleTask?.cancel()
+            throttleTask = nil
+            pendingValue = nil
+            lastSentValue = value
+            lastSentTime = now
             onValueChanged(value)
         }
     }
 }
 
 extension ControlSliderView where Accessory == EmptyView {
-    init(control: UVCControl, state: ControlState, onValueChanged: @escaping (Int) -> Void) {
-        self.init(control: control, state: state, onValueChanged: onValueChanged, isSliderDisabled: false) {
+    init(control: UVCControl, box: ControlStateBox, onValueChanged: @escaping (Int) -> Void) {
+        self.init(control: control, box: box, onValueChanged: onValueChanged, isSliderDisabled: false) {
             EmptyView()
         }
     }
@@ -184,13 +230,15 @@ private struct DoubleClickSlider: NSViewRepresentable {
     }
 
     private func configure(_ slider: ResettableNSSlider) {
-        slider.minValue = range.lowerBound
-        slider.maxValue = range.upperBound
-        slider.isEnabled = isEnabled
-        slider.valueStep = resolution
-        slider.setAccessibilityLabel(accessibilityLabel)
+        if slider.minValue != range.lowerBound { slider.minValue = range.lowerBound }
+        if slider.maxValue != range.upperBound { slider.maxValue = range.upperBound }
+        if slider.isEnabled != isEnabled { slider.isEnabled = isEnabled }
+        if slider.valueStep != resolution { slider.valueStep = resolution }
+        if slider.accessibilityLabel() != accessibilityLabel {
+            slider.setAccessibilityLabel(accessibilityLabel)
+        }
 
-        if !slider.isTrackingMouse {
+        if !slider.isTrackingMouse && slider.doubleValue != value {
             slider.doubleValue = value
         }
     }

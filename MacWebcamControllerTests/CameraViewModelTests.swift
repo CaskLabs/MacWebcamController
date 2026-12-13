@@ -105,6 +105,136 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
             queue.async { continuation.resume() }
         }
     }
+
+    @MainActor
+    func testCachesStaticRangesAcrossReselectionAndRelaunchAndBypassesOnReload() async {
+        let suite = "CameraViewModelTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: persistence, ioQueue: queue)
+        let device = TestCameraDevice()
+
+        // First load probes range once.
+        await load(model, device: device)
+        XCTAssertEqual(device.rangeReads, 1)
+
+        // Reselecting the same camera reuses the in-memory range cache.
+        await load(model, device: device)
+        XCTAssertEqual(device.rangeReads, 1)
+
+        // A fresh ViewModel instance (simulating relaunch) reuses persisted ranges.
+        let relaunched = CameraViewModel(persistence: persistence, ioQueue: queue)
+        await load(relaunched, device: device)
+        XCTAssertEqual(device.rangeReads, 1)
+
+        // Explicit reload bypasses cached ranges and re-probes hardware.
+        let reloaded = expectation(description: "Reloaded camera controls")
+        relaunched.reloadControls()
+        withObservationTracking {
+            _ = relaunched.isLoading
+        } onChange: {
+            reloaded.fulfill()
+        }
+        await fulfillment(of: [reloaded], timeout: 3)
+        XCTAssertEqual(device.rangeReads, 2)
+    }
+
+    @MainActor
+    func testCoalescesRapidWritesToLatestValue() async {
+        let suite = "CameraViewModelTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: persistence, ioQueue: queue)
+        let device = TestCameraDevice()
+
+        await load(model, device: device)
+        XCTAssertTrue(device.writes.isEmpty)
+
+        queue.suspend()
+        model.setValue(13, for: .brightness)
+        model.setValue(18, for: .brightness)
+        model.setValue(23, for: .brightness)
+        queue.resume()
+        await drain(queue)
+
+        XCTAssertEqual(device.writes, [23])
+        XCTAssertEqual(model.controls[.brightness]?.currentValue, 23)
+    }
+
+    @MainActor
+    func testDeduplicatesUnchangedWritesButAppliesAfterDisablingAutoMode() async {
+        let suite = "CameraViewModelTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: persistence, ioQueue: queue)
+        let device = TestCameraDevice(control: .focusAbsolute, focusAuto: true)
+
+        await load(model, device: device)
+        XCTAssertEqual(model.controls[.focusAbsolute]?.currentValue, 8)
+
+        // Disable auto focus, then write the same UI value (hardware may have drifted while auto was on).
+        model.setFocusAuto(false)
+        model.setValue(8, for: .focusAbsolute)
+        await drain(queue)
+        XCTAssertEqual(device.writes, [8])
+
+        // A subsequent identical write with no error is deduplicated.
+        model.setValue(8, for: .focusAbsolute)
+        await drain(queue)
+        XCTAssertEqual(device.writes, [8])
+    }
+
+    @MainActor
+    func testPerControlBoxIsolatesObservationInvalidations() async {
+        let suite = "CameraViewModelTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let persistence = SettingsPersistence(defaults: defaults)
+        let queue = DispatchQueue(label: suite)
+        let model = CameraViewModel(persistence: persistence, ioQueue: queue)
+        let device = TestCameraDevice()
+
+        await load(model, device: device)
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func increment() { lock.withLock { count += 1 } }
+            var value: Int { lock.withLock { count } }
+        }
+
+        let brightnessHits = Counter()
+        let otherHits = Counter()
+
+        for control in UVCControl.allCases {
+            withObservationTracking {
+                _ = model.controlBox(for: control).state.currentValue
+            } onChange: {
+                if control == .brightness {
+                    brightnessHits.increment()
+                } else {
+                    otherHits.increment()
+                }
+            }
+        }
+        withObservationTracking {
+            _ = model.hasSupportedControls
+        } onChange: {
+            otherHits.increment()
+        }
+
+        model.setValue(18, for: .brightness)
+        await drain(queue)
+
+        XCTAssertEqual(brightnessHits.value, 1)
+        XCTAssertEqual(otherHits.value, 0)
+    }
 }
 
 /// Immutable configuration, with hardware value and write history protected by a lock.
@@ -126,6 +256,7 @@ private final class TestCameraDevice: CameraControlling, @unchecked Sendable {
     private let lock = NSLock()
     private var value = 8
     private var history: [Int] = []
+    private var rangeReadCount = 0
 
     init(control: UVCControl = .brightness, focusAuto: Bool? = nil,
          writeBehavior: WriteBehavior = .apply) {
@@ -140,9 +271,14 @@ private final class TestCameraDevice: CameraControlling, @unchecked Sendable {
         return history
     }
 
+    var rangeReads: Int {
+        lock.withLock { rangeReadCount }
+    }
+
     func isSupported(_ control: UVCControl) -> Bool { control == self.control }
     func getRange(for control: UVCControl) throws -> UVCControlRange {
-        UVCControlRange(minimum: 3, maximum: 23, resolution: 5, defaultValue: 8)
+        lock.withLock { rangeReadCount += 1 }
+        return UVCControlRange(minimum: 3, maximum: 23, resolution: 5, defaultValue: 8)
     }
     func getValue(for control: UVCControl, request: UVCRequest) throws -> Int {
         lock.lock()
@@ -167,5 +303,7 @@ private final class TestCameraDevice: CameraControlling, @unchecked Sendable {
     }
     func setAutoExposure(enabled: Bool) throws { throw TestError.unsupported }
     func setWhiteBalanceAuto(_ enabled: Bool) throws { throw TestError.unsupported }
-    func setFocusAuto(_ enabled: Bool) throws { throw TestError.unsupported }
+    func setFocusAuto(_ enabled: Bool) throws {
+        guard focusAuto != nil else { throw TestError.unsupported }
+    }
 }

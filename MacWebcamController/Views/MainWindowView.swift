@@ -88,7 +88,7 @@ struct MainWindowView: View {
                                         .foregroundStyle(.secondary)
                                     if viewModel.selectedCamera?.uvcDevice != nil {
                                         Button("Retry Loading Controls") {
-                                            viewModel.selectCamera(viewModel.selectedCamera)
+                                            viewModel.reloadControls()
                                         }
                                     }
                                 }
@@ -191,14 +191,12 @@ private struct ControlSection: View {
     @Environment(CameraViewModel.self) private var viewModel
 
     var body: some View {
-        let visible = controls.filter { viewModel.controls[$0]?.isSupported == true }
+        let visible = controls.filter { viewModel.supportedControls.contains($0) }
         if !visible.isEmpty {
             CollapsibleSection(title: title) {
                 ForEach(visible) { control in
-                    if let state = viewModel.controls[control] {
-                        ControlSliderView(control: control, state: state) { value in
-                            viewModel.setValue(value, for: control)
-                        }
+                    ControlSliderView(control: control, box: viewModel.controlBox(for: control)) { value in
+                        viewModel.setValue(value, for: control)
                     }
                 }
             }
@@ -212,9 +210,10 @@ private struct ExposureSection: View {
     @Environment(CameraViewModel.self) private var viewModel
 
     var body: some View {
-        let hasExposure = viewModel.controls[.exposureAbsolute]?.isSupported == true
-        let hasGain = viewModel.controls[.gain]?.isSupported == true
-        let hasBacklight = viewModel.controls[.backlightCompensation]?.isSupported == true
+        let supported = viewModel.supportedControls
+        let hasExposure = supported.contains(.exposureAbsolute)
+        let hasGain = supported.contains(.gain)
+        let hasBacklight = supported.contains(.backlightCompensation)
         let hasAuto = viewModel.autoExposureSupported
 
         if hasExposure || hasGain || hasBacklight || hasAuto {
@@ -226,24 +225,24 @@ private struct ExposureSection: View {
                     ))
                 }
 
-                if hasExposure, let state = viewModel.controls[.exposureAbsolute] {
-                    ControlSliderView(control: .exposureAbsolute, state: state) { value in
+                if hasExposure {
+                    ControlSliderView(control: .exposureAbsolute, box: viewModel.controlBox(for: .exposureAbsolute)) { value in
                         viewModel.setValue(value, for: .exposureAbsolute)
                     }
                     .disabled(viewModel.autoExposureEnabled)
                     .opacity(viewModel.autoExposureEnabled ? 0.4 : 1.0)
                 }
 
-                if hasGain, let state = viewModel.controls[.gain] {
-                    ControlSliderView(control: .gain, state: state) { value in
+                if hasGain {
+                    ControlSliderView(control: .gain, box: viewModel.controlBox(for: .gain)) { value in
                         viewModel.setValue(value, for: .gain)
                     }
                     .disabled(viewModel.autoExposureEnabled)
                     .opacity(viewModel.autoExposureEnabled ? 0.4 : 1.0)
                 }
 
-                if hasBacklight, let state = viewModel.controls[.backlightCompensation] {
-                    ControlSliderView(control: .backlightCompensation, state: state) { value in
+                if hasBacklight {
+                    ControlSliderView(control: .backlightCompensation, box: viewModel.controlBox(for: .backlightCompensation)) { value in
                         viewModel.setValue(value, for: .backlightCompensation)
                     }
                     .disabled(viewModel.autoExposureEnabled)
@@ -260,7 +259,7 @@ private struct WhiteBalanceSection: View {
     @Environment(CameraViewModel.self) private var viewModel
 
     var body: some View {
-        let hasWB = viewModel.controls[.whiteBalanceTemperature]?.isSupported == true
+        let hasWB = viewModel.supportedControls.contains(.whiteBalanceTemperature)
         let hasAuto = viewModel.whiteBalanceAutoSupported
 
         if hasWB || hasAuto {
@@ -272,8 +271,8 @@ private struct WhiteBalanceSection: View {
                     ))
                 }
 
-                if hasWB, let state = viewModel.controls[.whiteBalanceTemperature] {
-                    ControlSliderView(control: .whiteBalanceTemperature, state: state) { value in
+                if hasWB {
+                    ControlSliderView(control: .whiteBalanceTemperature, box: viewModel.controlBox(for: .whiteBalanceTemperature)) { value in
                         viewModel.setValue(value, for: .whiteBalanceTemperature)
                     }
                     .disabled(viewModel.whiteBalanceAutoEnabled)
@@ -290,7 +289,7 @@ private struct FocusSection: View {
     @Environment(CameraViewModel.self) private var viewModel
 
     var body: some View {
-        let hasFocus = viewModel.controls[.focusAbsolute]?.isSupported == true
+        let hasFocus = viewModel.supportedControls.contains(.focusAbsolute)
         let hasAuto = viewModel.focusAutoSupported
 
         if hasFocus || hasAuto {
@@ -302,8 +301,8 @@ private struct FocusSection: View {
                     ))
                 }
 
-                if hasFocus, let state = viewModel.controls[.focusAbsolute] {
-                    ControlSliderView(control: .focusAbsolute, state: state) { value in
+                if hasFocus {
+                    ControlSliderView(control: .focusAbsolute, box: viewModel.controlBox(for: .focusAbsolute)) { value in
                         viewModel.setValue(value, for: .focusAbsolute)
                     }
                     .disabled(viewModel.focusAutoEnabled)
@@ -324,7 +323,8 @@ private struct AntiFlickerSection: View {
     ]
 
     var body: some View {
-        if let state = viewModel.controls[.powerlineFrequency], state.isSupported {
+        if viewModel.supportedControls.contains(.powerlineFrequency) {
+            let state = viewModel.controlBox(for: .powerlineFrequency).state
             CollapsibleSection(title: "Anti-Flicker") {
                 HStack(spacing: 6) {
                     ForEach(options, id: \.value) { option in

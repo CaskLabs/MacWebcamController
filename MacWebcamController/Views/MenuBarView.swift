@@ -112,10 +112,10 @@ struct MenuBarView: View {
                     Divider()
 
                     ForEach(quickControls) { control in
-                        if let state = viewModel.controls[control], state.isSupported {
+                        if viewModel.supportedControls.contains(control) {
                             ControlSliderView(
                                 control: control,
-                                state: state,
+                                box: viewModel.controlBox(for: control),
                                 onValueChanged: { value in viewModel.setValue(value, for: control) },
                                 isSliderDisabled: isAutoEnabled(for: control)
                             ) {
@@ -179,9 +179,8 @@ struct MenuBarView: View {
     }
 
     private var hasSupportedQuickControls: Bool {
-        quickControls.contains { control in
-            viewModel.controls[control]?.isSupported == true
-        }
+        let supported = viewModel.supportedControls
+        return quickControls.contains { supported.contains($0) }
     }
 
     private func isAutoEnabled(for control: UVCControl) -> Bool {
