@@ -11,12 +11,15 @@ final class CameraManager {
     private var discoverySession: AVCaptureDevice.DiscoverySession?
     private var refreshInProgress = false
     private var refreshPending = false
+    private var pendingConnectTask: Task<Void, Never>?
     // Observers stored outside @Observable tracking so deinit can release them
     // without hitting actor-isolation restrictions.
     private let observerBox = NotificationObserverBox()
 
-    init() {
-        startDiscovery()
+    init(autoStart: Bool = true) {
+        if autoStart {
+            startDiscovery()
+        }
     }
 
     // MARK: - Discovery
@@ -73,27 +76,44 @@ final class CameraManager {
         observerBox.connected = NotificationCenter.default.addObserver(
             forName: AVCaptureDevice.wasConnectedNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                // Delay so IOKit finishes enumerating the USB device before we probe it.
-                // Without this, GET_MIN requests fail and controls are incorrectly greyed out.
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                self?.refreshCameras()
+            Task { @MainActor [weak self] in
+                self?.scheduleConnectedRefresh()
             }
         }
 
         observerBox.disconnected = NotificationCenter.default.addObserver(
             forName: AVCaptureDevice.wasDisconnectedNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.refreshCameras() }
+            Task { @MainActor [weak self] in self?.refreshCameras() }
         }
 
         refreshCameras()
     }
 
+    /// Coalesces connect notifications and probes after a short delay, with a single follow-up
+    /// if an external camera's IOKit UVC interface is still finishing enumeration.
+    private func scheduleConnectedRefresh() {
+        pendingConnectTask?.cancel()
+        pendingConnectTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            self.refreshCameras { [weak self] cameras in
+                guard let self, !Task.isCancelled else { return }
+                let hasUnmatchedExternal = cameras.contains { $0.uvcDevice == nil && $0.locationID != 0 }
+                guard hasUnmatchedExternal else { return }
+                self.pendingConnectTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled, let self else { return }
+                    self.refreshCameras()
+                }
+            }
+        }
+    }
+
     // MARK: - Disconnect Notification
 
     /// Called when the camera list changes; observers can watch `cameras` for changes.
-    func refreshCameras() {
+    func refreshCameras(completion: (@MainActor ([CameraInfo]) -> Void)? = nil) {
         if refreshInProgress {
             refreshPending = true
             return
@@ -103,15 +123,20 @@ final class CameraManager {
         refreshInProgress = true
         let avDevices = session.devices
 
-        // Capture avDevices as Sendable array values before launching detached task
+        // Capture Sendable snapshots and existing UVC handles before launching detached task
         let deviceNames = avDevices.map { ($0.uniqueID, $0.localizedName, $0.modelID) }
+        let existingUVCDevices = cameras.compactMap { $0.uvcDevice as? UVCDevice }
 
-        Task.detached {
-            let uvcDevices = UVCDeviceDiscovery.discoverDevices()
+        Task.detached(priority: .userInitiated) {
+            let uvcDevices = UVCDeviceDiscovery.discoverDevices(reusing: existingUVCDevices)
+            let candidates = uvcDevices.map {
+                CameraMatchCandidate(name: $0.name, locationID: $0.locationID,
+                                     vendorID: $0.vendorID, productID: $0.productID)
+            }
             var infos = deviceNames.map { (uniqueID, localizedName, modelID) in
                 CameraManager.matchCameraFrom(
                     uniqueID: uniqueID, localizedName: localizedName, modelID: modelID,
-                    uvcDevices: uvcDevices
+                    uvcDevices: uvcDevices, candidates: candidates
                 )
             }
             // Reject all collisions rather than arbitrarily assigning one physical
@@ -126,8 +151,11 @@ final class CameraManager {
             let refreshedCameras = infos
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.cameras = refreshedCameras
+                if self.cameras != refreshedCameras {
+                    self.cameras = refreshedCameras
+                }
                 self.refreshInProgress = false
+                completion?(refreshedCameras)
 
                 if self.refreshPending {
                     self.refreshPending = false
@@ -140,15 +168,12 @@ final class CameraManager {
     // MARK: - AVFoundation <-> IOKit Matching
 
     nonisolated private static func matchCameraFrom(
-        uniqueID: String, localizedName: String, modelID: String, uvcDevices: [UVCDevice]
+        uniqueID: String, localizedName: String, modelID: String,
+        uvcDevices: [UVCDevice], candidates: [CameraMatchCandidate]
     ) -> CameraInfo {
         let locationID = extractLocationID(from: uniqueID)
         let (vendorID, productID) = extractVendorProduct(from: modelID)
 
-        let candidates = uvcDevices.map {
-            CameraMatchCandidate(name: $0.name, locationID: $0.locationID,
-                                 vendorID: $0.vendorID, productID: $0.productID)
-        }
         let index = uniqueCandidateIndex(locationID: locationID, vendorID: vendorID,
                                          productID: productID, name: localizedName,
                                          candidates: candidates)
@@ -172,27 +197,53 @@ final class CameraManager {
     ) -> Int? {
         func resolve(_ indices: [Int]) -> Int? {
             if indices.count == 1 { return indices.first }
-            let names = indices.filter { nameSimilar(candidates[$0].name, name) }
-            return names.count == 1 ? names.first : nil
+            var matchedIndex: Int?
+            for idx in indices where nameSimilar(candidates[idx].name, name) {
+                if matchedIndex != nil { return nil }
+                matchedIndex = idx
+            }
+            return matchedIndex
         }
         if let locationID {
-            let matches = candidates.indices.filter { candidates[$0].locationID == locationID }
-            if !matches.isEmpty { return resolve(matches) }
-        }
-        if vendorID != 0 && productID != 0 {
-            let matches = candidates.indices.filter {
-                candidates[$0].vendorID == vendorID && candidates[$0].productID == productID
+            var matches: [Int] = []
+            for idx in candidates.indices where candidates[idx].locationID == locationID {
+                matches.append(idx)
             }
             if !matches.isEmpty { return resolve(matches) }
         }
-        let matches = candidates.indices.filter { nameSimilar(candidates[$0].name, name) }
-        return matches.count == 1 ? matches.first : nil
+        if vendorID != 0 && productID != 0 {
+            var matches: [Int] = []
+            for idx in candidates.indices
+            where candidates[idx].vendorID == vendorID && candidates[idx].productID == productID {
+                matches.append(idx)
+            }
+            if !matches.isEmpty { return resolve(matches) }
+        }
+        var matchedIndex: Int?
+        for idx in candidates.indices where nameSimilar(candidates[idx].name, name) {
+            if matchedIndex != nil { return nil }
+            matchedIndex = idx
+        }
+        return matchedIndex
     }
 
     /// Returns true when the two names refer to the same physical camera.
     /// Handles cases where IOKit and AVFoundation names differ slightly
     /// (e.g. "Dell Webcam WB7022" vs "Dell Webcam WB7022 - RGB").
     nonisolated static func nameSimilar(_ a: String, _ b: String) -> Bool {
+        let utf8A = a.utf8
+        let utf8B = b.utf8
+        if utf8A.allSatisfy({ $0 < 0x80 }) && utf8B.allSatisfy({ $0 < 0x80 }) {
+            let trimmedA = trimASCIIWhitespace(utf8A)
+            let trimmedB = trimASCIIWhitespace(utf8B)
+            guard !trimmedA.isEmpty, !trimmedB.isEmpty else { return false }
+            if trimmedA.count == trimmedB.count {
+                return asciiEqualIgnoreCase(trimmedA, trimmedB)
+            }
+            return trimmedA.count > trimmedB.count
+                ? asciiContainsIgnoreCase(haystack: trimmedA, needle: trimmedB)
+                : asciiContainsIgnoreCase(haystack: trimmedB, needle: trimmedA)
+        }
         let la = a.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let lb = b.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !la.isEmpty, !lb.isEmpty else { return false }
@@ -200,45 +251,203 @@ final class CameraManager {
     }
 
     nonisolated static func extractLocationID(from uniqueID: String) -> UInt32? {
-        guard UUID(uuidString: uniqueID) == nil else { return nil }
-        let hex = uniqueID
-            .replacingOccurrences(of: "0x", with: "", options: .caseInsensitive)
-        let prefix = String(hex.prefix(8))
-        if let value = UInt32(prefix, radix: 16), value != 0 {
-            return value
+        let utf8 = uniqueID.utf8
+        // Standard UUIDs are always 36 ASCII characters; avoid UUID parsing for non-UUID IDs.
+        if utf8.count == 36, UUID(uuidString: uniqueID) != nil {
+            return nil
         }
-        return nil
+
+        var idx = utf8.startIndex
+        let end = utf8.endIndex
+        // Skip optional leading "0x" / "0X"
+        if idx < end, utf8[idx] == 0x30 {
+            let next = utf8.index(after: idx)
+            if next < end, (utf8[next] == 0x78 || utf8[next] == 0x58) {
+                idx = utf8.index(after: next)
+            }
+        }
+
+        var value: UInt32 = 0
+        var digits = 0
+        while idx < end && digits < 8 {
+            guard let nibble = hexNibble(utf8[idx]) else { return nil }
+            value = (value << 4) | UInt32(nibble)
+            digits += 1
+            idx = utf8.index(after: idx)
+        }
+        return digits > 0 && value != 0 ? value : nil
     }
 
     nonisolated static func extractVendorProduct(from modelID: String) -> (UInt16, UInt16) {
+        let utf8 = modelID.utf8
         // Format: "UVC Camera VendorID_21325 ProductID_8457" (decimal)
-        if let vidRange = modelID.range(of: "VendorID_"),
-           let pidRange = modelID.range(of: "ProductID_") {
-            let vidStr = String(modelID[vidRange.upperBound...].prefix(while: \.isNumber))
-            let pidStr = String(modelID[pidRange.upperBound...].prefix(while: \.isNumber))
-            if let vid = UInt16(vidStr), let pid = UInt16(pidStr) {
+        if let vidStart = findASCII(in: utf8, pattern: "VendorID_".utf8, caseInsensitive: false),
+           let pidStart = findASCII(in: utf8, pattern: "ProductID_".utf8, caseInsensitive: false) {
+            if let vid = parseDecimalUInt16(in: utf8, from: vidStart),
+               let pid = parseDecimalUInt16(in: utf8, from: pidStart) {
                 return (vid, pid)
             }
         }
         // Format: "VID_XXXX&PID_XXXX" (hex)
-        if let vidRange = modelID.range(of: "VID_", options: .caseInsensitive),
-           let pidRange = modelID.range(of: "PID_", options: .caseInsensitive) {
-            let vidStr = String(modelID[vidRange.upperBound...].prefix(4))
-            let pidStr = String(modelID[pidRange.upperBound...].prefix(4))
-            if let vid = UInt16(vidStr, radix: 16), let pid = UInt16(pidStr, radix: 16) {
+        if let vidStart = findASCII(in: utf8, pattern: "vid_".utf8, caseInsensitive: true),
+           let pidStart = findASCII(in: utf8, pattern: "pid_".utf8, caseInsensitive: true) {
+            if let vid = parseHexUInt16(in: utf8, from: vidStart, maxDigits: 4),
+               let pid = parseHexUInt16(in: utf8, from: pidStart, maxDigits: 4) {
                 return (vid, pid)
             }
         }
         // Plain hex: "0xVVVVPPPP..."
-        let hex = modelID.replacingOccurrences(of: "0x", with: "", options: .caseInsensitive)
-        if hex.count >= 8 {
-            let vidStr = String(hex.prefix(4))
-            let pidStr = String(hex.dropFirst(4).prefix(4))
-            if let vid = UInt16(vidStr, radix: 16), let pid = UInt16(pidStr, radix: 16) {
+        var idx = utf8.startIndex
+        let end = utf8.endIndex
+        if idx < end, utf8[idx] == 0x30 {
+            let next = utf8.index(after: idx)
+            if next < end, (utf8[next] == 0x78 || utf8[next] == 0x58) {
+                idx = utf8.index(after: next)
+            }
+        }
+        if utf8.distance(from: idx, to: end) >= 8,
+           let vid = parseHexUInt16(in: utf8, from: idx, maxDigits: 4) {
+            let pidStart = utf8.index(idx, offsetBy: 4)
+            if let pid = parseHexUInt16(in: utf8, from: pidStart, maxDigits: 4) {
                 return (vid, pid)
             }
         }
         return (0, 0)
+    }
+
+    // MARK: - Zero-Allocation ASCII Parsing Helpers
+
+    @inline(__always)
+    nonisolated private static func asciiLower(_ byte: UInt8) -> UInt8 {
+        (byte >= 0x41 && byte <= 0x5A) ? (byte | 0x20) : byte
+    }
+
+    @inline(__always)
+    nonisolated private static func hexNibble(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 0x30...0x39: byte - 0x30
+        case 0x41...0x46: byte - 0x41 + 10
+        case 0x61...0x66: byte - 0x61 + 10
+        default: nil
+        }
+    }
+
+    nonisolated private static func trimASCIIWhitespace(_ view: String.UTF8View) -> Substring.UTF8View {
+        var start = view.startIndex
+        var end = view.endIndex
+        while start < end && view[start] <= 0x20 {
+            start = view.index(after: start)
+        }
+        while end > start {
+            let prev = view.index(before: end)
+            if view[prev] <= 0x20 {
+                end = prev
+            } else {
+                break
+            }
+        }
+        return view[start..<end]
+    }
+
+    nonisolated private static func asciiEqualIgnoreCase(_ a: Substring.UTF8View, _ b: Substring.UTF8View) -> Bool {
+        var ia = a.startIndex
+        var ib = b.startIndex
+        while ia < a.endIndex {
+            if asciiLower(a[ia]) != asciiLower(b[ib]) { return false }
+            ia = a.index(after: ia)
+            ib = b.index(after: ib)
+        }
+        return true
+    }
+
+    nonisolated private static func asciiContainsIgnoreCase(
+        haystack: Substring.UTF8View, needle: Substring.UTF8View
+    ) -> Bool {
+        let hCount = haystack.count
+        let nCount = needle.count
+        guard nCount > 0, nCount <= hCount else { return false }
+        let firstLower = asciiLower(needle[needle.startIndex])
+        var start = haystack.startIndex
+        let limit = haystack.index(haystack.startIndex, offsetBy: hCount - nCount)
+        while start <= limit {
+            if asciiLower(haystack[start]) == firstLower {
+                var hi = haystack.index(after: start)
+                var ni = needle.index(after: needle.startIndex)
+                var matched = true
+                while ni < needle.endIndex {
+                    if asciiLower(haystack[hi]) != asciiLower(needle[ni]) {
+                        matched = false
+                        break
+                    }
+                    hi = haystack.index(after: hi)
+                    ni = needle.index(after: ni)
+                }
+                if matched { return true }
+            }
+            if start == limit { break }
+            start = haystack.index(after: start)
+        }
+        return false
+    }
+
+    nonisolated private static func findASCII(
+        in view: String.UTF8View, pattern: String.UTF8View, caseInsensitive: Bool
+    ) -> String.UTF8View.Index? {
+        let pCount = pattern.count
+        let vCount = view.count
+        guard pCount > 0, pCount <= vCount else { return nil }
+        var start = view.startIndex
+        let limit = view.index(view.startIndex, offsetBy: vCount - pCount)
+        while start <= limit {
+            var vi = start
+            var pi = pattern.startIndex
+            var matched = true
+            while pi < pattern.endIndex {
+                let vb = caseInsensitive ? asciiLower(view[vi]) : view[vi]
+                if vb != pattern[pi] {
+                    matched = false
+                    break
+                }
+                vi = view.index(after: vi)
+                pi = pattern.index(after: pi)
+            }
+            if matched { return vi }
+            if start == limit { break }
+            start = view.index(after: start)
+        }
+        return nil
+    }
+
+    nonisolated private static func parseDecimalUInt16(
+        in view: String.UTF8View, from start: String.UTF8View.Index
+    ) -> UInt16? {
+        var idx = start
+        var value: UInt32 = 0
+        var digits = 0
+        while idx < view.endIndex {
+            let b = view[idx]
+            guard b >= 0x30 && b <= 0x39 else { break }
+            value = value * 10 + UInt32(b - 0x30)
+            if value > UInt32(UInt16.max) { return nil }
+            digits += 1
+            idx = view.index(after: idx)
+        }
+        return digits > 0 ? UInt16(value) : nil
+    }
+
+    nonisolated private static func parseHexUInt16(
+        in view: String.UTF8View, from start: String.UTF8View.Index, maxDigits: Int
+    ) -> UInt16? {
+        var idx = start
+        var value: UInt16 = 0
+        var digits = 0
+        while idx < view.endIndex && digits < maxDigits {
+            guard let nibble = hexNibble(view[idx]) else { break }
+            value = (value << 4) | UInt16(nibble)
+            digits += 1
+            idx = view.index(after: idx)
+        }
+        return digits > 0 ? value : nil
     }
 }
 

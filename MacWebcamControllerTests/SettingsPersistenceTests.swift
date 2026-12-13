@@ -148,4 +148,15 @@ final class SettingsPersistenceTests: XCTestCase {
         XCTAssertNil(persistence.loadLastSelectedCamera().physicalID)
     }
 
+    func testSavesAndLoadsCachedControlRangesByDeviceIdentity() {
+        let ranges: [UVCControl: UVCControlRange] = [
+            .brightness: UVCControlRange(minimum: -64, maximum: 64, resolution: 1, defaultValue: 0),
+            .whiteBalanceTemperature: UVCControlRange(minimum: 2800, maximum: 6500, resolution: 10, defaultValue: 4600)
+        ]
+        XCTAssertNil(persistence.loadRanges(forDeviceIdentity: "dev-1"))
+        persistence.saveRanges(ranges, forDeviceIdentity: "dev-1")
+        XCTAssertEqual(persistence.loadRanges(forDeviceIdentity: "dev-1"), ranges)
+        XCTAssertNil(persistence.loadRanges(forDeviceIdentity: "dev-2"))
+    }
+
 }

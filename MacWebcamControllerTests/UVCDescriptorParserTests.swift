@@ -40,6 +40,22 @@ final class UVCDescriptorParserTests: XCTestCase {
         XCTAssertEqual(info.processingUnitID, 0)
     }
 
+    func testStopsParsingAtSubsequentVideoStreamingInterface() {
+        var data = descriptorSet(interface: 0, terminalID: 1, unitID: 2,
+                                 ctControls: [0x0A], puControls: [0x41])
+        // Append a Video Streaming interface followed by a VS descriptor that shares
+        // CS_INTERFACE (0x24) and subtype 0x05 — must not overwrite VC unit IDs.
+        data.append(Data([9, 0x04, 1, 0, 0, 0x0E, 0x02, 0, 0]))
+        data.append(Data([10, 0x24, 0x05, 99, 0, 0, 0, 2, 0xFF, 0xFF]))
+
+        let info = UVCDescriptorParser.parse(configurationDescriptor: data, targetVCInterface: 0)
+
+        XCTAssertEqual(info.vcInterfaceNumber, 0)
+        XCTAssertEqual(info.cameraTerminalID, 1)
+        XCTAssertEqual(info.processingUnitID, 2)
+        XCTAssertEqual(info.puControlsBitmask, 0x41)
+    }
+
     private func descriptorSet(
         interface: UInt8,
         terminalID: UInt8,
