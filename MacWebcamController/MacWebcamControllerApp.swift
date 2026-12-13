@@ -5,7 +5,7 @@ import Observation
 /// Owns the public AppKit status item; SwiftUI owns the content of both surfaces.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let cameraManager = CameraManager()
+    private let cameraManager = CameraManager(autoStart: false)
     private let viewModel = CameraViewModel()
     private let previewController = CameraPreviewController()
     private var statusItem: NSStatusItem?
@@ -27,6 +27,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         popover.behavior = .transient
+        NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
+                                               name: NSWindow.willCloseNotification, object: nil)
+        observeCameras()
+        Task { @MainActor [weak self] in
+            self?.cameraManager.startDiscovery()
+        }
+    }
+
+    private func ensurePopoverContent() {
+        guard popover.contentViewController == nil else { return }
         popover.contentViewController = NSHostingController(rootView:
             MenuBarView(
                 openFullControls: { [weak self] in self?.showMainWindow(settings: false) },
@@ -36,9 +46,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .environment(viewModel)
             .environment(previewController)
         )
-        NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
-                                               name: NSWindow.willCloseNotification, object: nil)
-        observeCameras()
     }
 
     private func observeCameras() {
@@ -69,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if popover.isShown {
             popover.performClose(nil)
         } else {
+            ensurePopoverContent()
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         }
     }

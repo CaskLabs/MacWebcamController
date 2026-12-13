@@ -49,10 +49,11 @@ enum CameraPreviewState: Equatable, Sendable {
 }
 
 /// All mutable capture state and session operations are confined to sessionQueue.
-/// Only the immutable session reference is shared with main-thread preview layers.
+/// Only the lazily initialized session reference is shared with main-thread preview layers.
 private final class CameraPreviewEngine: @unchecked Sendable {
-    let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "com.macwebcamcontroller.preview")
+    private let sessionLock = NSLock()
+    private var _session: AVCaptureSession?
+    private let sessionQueue = DispatchQueue(label: "com.macwebcamcontroller.preview", qos: .userInitiated)
     private var configuredDeviceID: String?
     private var consumers: [UUID: String] = [:]
     private var pendingStop: DispatchWorkItem?
@@ -60,6 +61,21 @@ private final class CameraPreviewEngine: @unchecked Sendable {
     private var deviceUsageObservation: NSKeyValueObservation?
     private let observerBox = PreviewObserverBox()
     private var stateHandler: (@Sendable (CameraPreviewState) -> Void)?
+    private var lastPublishedState: CameraPreviewState = .idle
+
+    var session: AVCaptureSession {
+        sessionLock.withLock {
+            if let existing = _session { return existing }
+            let created = AVCaptureSession()
+            _session = created
+            setupSessionNotifications(for: created)
+            return created
+        }
+    }
+
+    private var existingSession: AVCaptureSession? {
+        sessionLock.withLock { _session }
+    }
 
     func setStateHandler(_ handler: @escaping @Sendable (CameraPreviewState) -> Void) {
         sessionQueue.async { [weak self] in self?.stateHandler = handler }
@@ -73,20 +89,24 @@ private final class CameraPreviewEngine: @unchecked Sendable {
         }
     }
 
-    private func publish(_ state: CameraPreviewState) { stateHandler?(state) }
-
-    init() {
-        sessionQueue.async { [weak self] in self?.setupSessionNotifications() }
+    private func publish(_ state: CameraPreviewState) {
+        guard state != lastPublishedState else { return }
+        lastPublishedState = state
+        stateHandler?(state)
     }
 
-    private func setupSessionNotifications() {
+    init() {}
+
+    private func setupSessionNotifications(for session: AVCaptureSession) {
         observerBox.runtimeError = NotificationCenter.default.addObserver(
             forName: AVCaptureSession.runtimeErrorNotification,
             object: session,
             queue: nil
         ) { [weak self] notification in
             let error = notification.userInfo?[AVCaptureSessionErrorKey] as? Error
+            #if DEBUG
             print("[Preview] Capture runtime error: \(error?.localizedDescription ?? "unknown")")
+            #endif
             let message = error?.localizedDescription ?? "Unknown capture error"
             self?.sessionQueue.async { [weak self] in
                 guard let self, self.hasConsumers else { return }
@@ -100,7 +120,9 @@ private final class CameraPreviewEngine: @unchecked Sendable {
             object: session,
             queue: nil
         ) { [weak self] _ in
+            #if DEBUG
             print("[Preview] Capture interrupted")
+            #endif
             self?.yieldAfterInterruption()
         }
         observerBox.interruptionEnded = NotificationCenter.default.addObserver(
@@ -149,6 +171,13 @@ private final class CameraPreviewEngine: @unchecked Sendable {
 
     private func configureAndStart(cameraID: String) {
         guard hasConsumers, consumers.values.contains(cameraID) else { return }
+
+        // Fast path: already streaming the requested camera.
+        if configuredDeviceID == cameraID, let activeSession = existingSession, activeSession.isRunning {
+            publish(.running)
+            return
+        }
+
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
             releaseCaptureGraph(clearDeviceObservation: true)
             publish(.denied)
@@ -171,6 +200,7 @@ private final class CameraPreviewEngine: @unchecked Sendable {
             return
         }
 
+        let session = self.session
         if configuredDeviceID != cameraID || !session.isRunning { publish(.starting) }
         if configuredDeviceID != cameraID {
             session.beginConfiguration()
@@ -222,11 +252,15 @@ private final class CameraPreviewEngine: @unchecked Sendable {
         guard desiredCameraID == cameraID else { return }
 
         if isInUse {
+            #if DEBUG
             print("[Preview] Camera became busy in another app; stopping preview")
+            #endif
             releaseCaptureGraph(clearDeviceObservation: false)
             publish(.busy)
         } else if hasConsumers {
+            #if DEBUG
             print("[Preview] Camera became free; restarting preview")
+            #endif
             configureAndStart(cameraID: cameraID)
         }
     }
@@ -247,12 +281,16 @@ private final class CameraPreviewEngine: @unchecked Sendable {
     }
 
     private func releaseCaptureGraph(clearDeviceObservation: Bool) {
-        if session.isRunning {
-            session.stopRunning()
+        if let session = existingSession {
+            if session.isRunning {
+                session.stopRunning()
+            }
+            if !session.inputs.isEmpty {
+                session.beginConfiguration()
+                session.inputs.forEach { session.removeInput($0) }
+                session.commitConfiguration()
+            }
         }
-        session.beginConfiguration()
-        session.inputs.forEach { session.removeInput($0) }
-        session.commitConfiguration()
         configuredDeviceID = nil
 
         if clearDeviceObservation {
@@ -387,12 +425,27 @@ final class CameraPreviewNSView: NSView {
     }
 
     func updateDevice(_ deviceID: String?) {
-        if deviceID != currentDeviceID {
-            detachFromSession(immediately: false)
-            currentDeviceID = deviceID
+        guard deviceID != currentDeviceID else {
+            updatePresentationState()
+            return
         }
 
-        updatePresentationState()
+        currentDeviceID = deviceID
+        if let deviceID, isAttached, isWindowVisible {
+            // Switch camera input in-place without tearing down the preview layer connection.
+            controller.attach(consumerID, cameraID: deviceID)
+        } else {
+            detachFromSession(immediately: false)
+            updatePresentationState()
+        }
+    }
+
+    private var isWindowVisible: Bool {
+        guard let window else { return false }
+        return !window.isMiniaturized
+            && window.isVisible
+            && window.occlusionState.contains(.visible)
+            && !NSApp.isHidden
     }
 
     func detach() {
