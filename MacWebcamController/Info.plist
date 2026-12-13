@@ -6,5 +6,18 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>MacWebcamController needs camera access to detect connected cameras.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.macwebcamcontroller.app.automation</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>macwebcamcontroller</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -4,6 +4,7 @@ struct MainWindowView: View {
     @Environment(CameraManager.self) private var cameraManager
     @Environment(CameraViewModel.self) private var viewModel
     let openDiagnostics: () -> Void
+    var openAutomation: () -> Void = {}
 
     private let defaultPreviewHeight: CGFloat = 240
     private let minimumSettingsWidth: CGFloat = 900
@@ -19,6 +20,22 @@ struct MainWindowView: View {
                     } else {
                         CameraPickerView()
                         if !viewModel.availableGroups.isEmpty { UndoCameraButton() }
+                        if viewModel.hasAnyAutoModeSupported {
+                            Button {
+                                Task { _ = await viewModel.autoLock() }
+                            } label: {
+                                if viewModel.isAutoLocking {
+                                    HStack(spacing: 4) {
+                                        ProgressView().controlSize(.small)
+                                        Text("Locking…")
+                                    }
+                                } else {
+                                    Label("Auto-Lock", systemImage: "lock.rotation")
+                                }
+                            }
+                            .disabled(viewModel.isAutoLocking || viewModel.isLoading)
+                            .help("Enable supported auto modes briefly, then lock the resulting manual values")
+                        }
                         if viewModel.hasSupportedControls {
                             Button("Reset All") {
                                 viewModel.resetToDefaults()
@@ -48,7 +65,10 @@ struct MainWindowView: View {
                 }
 
                 if viewModel.showingSettings {
-                    SettingsView(openDiagnostics: openDiagnostics)
+                    SettingsView(
+                        openDiagnostics: openDiagnostics,
+                        openAutomation: openAutomation
+                    )
                         .frame(width: settingsWidth(for: geometry.size.width))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if cameraManager.authorizationStatus == .denied || cameraManager.authorizationStatus == .restricted {

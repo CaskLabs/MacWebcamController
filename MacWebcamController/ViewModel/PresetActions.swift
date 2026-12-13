@@ -74,6 +74,26 @@ extension CameraViewModel {
         activePresetID = preset.id
     }
 
+    /// Cycles to the next (or previous) applicable preset, optionally restricted to favorites.
+    @discardableResult
+    func cyclePreset(favoritesOnly: Bool = false, reverse: Bool = false) -> CameraPreset? {
+        let candidates = presets.filter { preset in
+            (!favoritesOnly || preset.favorite == true) && canApply(preset)
+        }
+        guard !candidates.isEmpty else { return nil }
+        let target: CameraPreset
+        if let activeID = activePresetID,
+           let currentIndex = candidates.firstIndex(where: { $0.id == activeID }) {
+            let offset = reverse ? -1 : 1
+            let nextIndex = (currentIndex + offset + candidates.count) % candidates.count
+            target = candidates[nextIndex]
+        } else {
+            target = reverse ? candidates[candidates.count - 1] : candidates[0]
+        }
+        applyPreset(target)
+        return target
+    }
+
     private func restore(_ preset: CameraPreset) {
         applyingSnapshot = true
         defer { applyingSnapshot = false }

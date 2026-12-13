@@ -104,7 +104,7 @@ enum UVCDeviceDiscovery {
 
         guard kr == KERN_SUCCESS else {
             #if DEBUG
-            print("[UVC Discovery] IOServiceGetMatchingServices failed: \(kr)")
+            FileHandle.standardError.write(Data("[UVC Discovery] IOServiceGetMatchingServices failed: \(kr)\n".utf8))
             #endif
             issues.append(UVCDiscoveryIssue(
                 vcInterfaceNumber: 0,
@@ -135,7 +135,7 @@ enum UVCDeviceDiscovery {
         }
 
         #if DEBUG
-        print("[UVC Discovery] Found \(count) VC interface(s), active \(devices.count) UVCDevice(s)")
+        FileHandle.standardError.write(Data("[UVC Discovery] Found \(count) VC interface(s), active \(devices.count) UVCDevice(s)\n".utf8))
         #endif
         return UVCDiscoveryResult(
             devices: devices,
@@ -160,7 +160,7 @@ enum UVCDeviceDiscovery {
         // Walk up to find the USB device IOKit service
         guard let deviceService = findDeviceService(from: interfaceService) else {
             #if DEBUG
-            print("[UVC Discovery]   Could not find parent device service")
+            FileHandle.standardError.write(Data("[UVC Discovery]   Could not find parent device service\n".utf8))
             #endif
             issues.append(UVCDiscoveryIssue(
                 vcInterfaceNumber: vcInterfaceNumber,
@@ -192,7 +192,7 @@ enum UVCDeviceDiscovery {
             )
         } catch {
             #if DEBUG
-            print("[UVC Discovery]   IOUSBHostDevice (no capture) failed: \(error)")
+            FileHandle.standardError.write(Data("[UVC Discovery]   IOUSBHostDevice (no capture) failed: \(error)\n".utf8))
             #endif
             let location = registryInt(deviceService, key: kUSBDevicePropertyLocationID) ?? 0
             issues.append(UVCDiscoveryIssue(

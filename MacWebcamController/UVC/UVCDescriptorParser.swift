@@ -97,7 +97,7 @@ enum UVCDescriptorParser {
         if info.processingUnitID == 0 {
             // PU not found — dump first 120 bytes for diagnosis
             let hexDump = data.prefix(120).map { String(format: "%02X", $0) }.joined(separator: " ")
-            print("[UVC Descriptor] PU not found (target interface=\(targetVCInterface.map { String($0) } ?? "any")). Descriptor hex: \(hexDump)")
+            FileHandle.standardError.write(Data("[UVC Descriptor] PU not found (target interface=\(targetVCInterface.map { String($0) } ?? "any")). Descriptor hex: \(hexDump)\n".utf8))
         }
         #endif
 

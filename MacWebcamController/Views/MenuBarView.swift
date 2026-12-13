@@ -38,6 +38,19 @@ struct MenuBarView: View {
                 CameraPickerView()
                 Spacer()
                 if !viewModel.availableGroups.isEmpty { UndoCameraButton() }
+                if viewModel.hasAnyAutoModeSupported {
+                    CompactButton(help: "Auto Adjust & Lock (stabilize auto modes and lock values)") {
+                        Task { _ = await viewModel.autoLock() }
+                    } label: {
+                        if viewModel.isAutoLocking {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "lock.rotation")
+                        }
+                    }
+                    .disabled(viewModel.isAutoLocking || viewModel.isLoading)
+                }
                 if viewModel.hasSupportedControls {
                     CompactButton(help: "Reset all controls to defaults") {
                         viewModel.resetToDefaults()
