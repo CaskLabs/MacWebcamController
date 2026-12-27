@@ -17,7 +17,8 @@ MacWebcamController works with every Elgato Stream Deck (Mini, MK.2, XL, +, Peda
 - Toggle Auto Focus: `macwebcamcontroller://auto?mode=focus&state=toggle`
 - Step Brightness: `macwebcamcontroller://control/set?control=brightness&delta=10` / `delta=-10`
 - Reset all controls: `macwebcamcontroller://reset`
-- Undo last change: `macwebcamcontroller://undo`
+- Undo the last change with `macwebcamcontroller://undo`
+- Redo the last undone change with `macwebcamcontroller://redo`
 
 ## 2. Exportable Stream Deck Helper Pack
 

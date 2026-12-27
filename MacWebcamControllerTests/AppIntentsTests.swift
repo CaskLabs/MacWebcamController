@@ -69,6 +69,10 @@ final class AppIntentsTests: XCTestCase, @unchecked Sendable {
 
         _ = try await UndoCameraChangeIntent().perform()
         XCTAssertEqual(device.currentValue(for: .brightness), 35)
+        _ = try await RedoCameraChangeIntent().perform()
+        XCTAssertEqual(device.currentValue(for: .brightness), 50)
+        let empty = await service.execute(.redo(camera: nil))
+        XCTAssertEqual(empty.errorCode, "nothing_to_redo")
     }
 
     @MainActor

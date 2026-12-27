@@ -19,7 +19,7 @@ struct MainWindowView: View {
                             .fontWeight(.semibold)
                     } else {
                         CameraPickerView()
-                        if !viewModel.availableGroups.isEmpty { UndoCameraButton() }
+                        if !viewModel.availableGroups.isEmpty { CameraHistoryButtons() }
                         if viewModel.hasAnyAutoModeSupported {
                             Button {
                                 Task { await viewModel.performAutoLock() }
@@ -340,30 +340,31 @@ private struct FocusSection: View {
 private struct AntiFlickerSection: View {
     @Environment(CameraViewModel.self) private var viewModel
 
-    private let options: [(label: String, value: Int)] = [
-        ("Disabled", 0), ("50 Hz", 1), ("60 Hz", 2)
-    ]
-
     var body: some View {
         if viewModel.supportedControls.contains(.powerlineFrequency) {
-            let state = viewModel.controlBox(for: .powerlineFrequency).state
             CollapsibleSection(title: "Anti-Flicker") {
-                HStack(spacing: 6) {
-                    ForEach(options, id: \.value) { option in
-                        Button(option.label) {
-                            viewModel.setValue(option.value, for: .powerlineFrequency)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .foregroundStyle(state.currentValue == option.value ? Color.white : Color.primary)
-                        .background(
-                            state.currentValue == option.value ? Color.accentColor : Color.secondary.opacity(0.12),
-                            in: RoundedRectangle(cornerRadius: 6)
-                        )
-                    }
-                }
+                AntiFlickerPicker().labelsHidden()
             }
         }
+    }
+}
+
+struct AntiFlickerPicker: View {
+    @Environment(CameraViewModel.self) private var viewModel
+
+    var body: some View {
+        let state = viewModel.controlBox(for: .powerlineFrequency).state
+        let labels = ["Off", "50 Hz", "60 Hz", "Auto"]
+        let options = labels.indices.filter { state.range.normalized($0) == $0 }
+        Picker("Anti-Flicker", selection: Binding(
+            get: { state.currentValue },
+            set: { viewModel.setValue($0, for: .powerlineFrequency) }
+        )) {
+            ForEach(options, id: \.self) { value in
+                Text(labels[value]).tag(value)
+            }
+        }
+        .pickerStyle(.segmented)
+        if let error = state.error { Text(error).foregroundStyle(.red) }
     }
 }

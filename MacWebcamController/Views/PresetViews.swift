@@ -16,14 +16,20 @@ private extension PresetTint {
     }
 }
 
-struct UndoCameraButton: View {
+struct CameraHistoryButtons: View {
     @Environment(CameraViewModel.self) private var model
 
     var body: some View {
-        Button("Undo", systemImage: "arrow.uturn.backward") { model.undoCameraChange() }
-            .labelStyle(.iconOnly)
-            .help("Undo last camera change")
-            .disabled(model.undoSnapshot == nil)
+        HStack(spacing: 4) {
+            Button("Undo", systemImage: "arrow.uturn.backward") { model.undoCameraChange() }
+                .help("Undo camera change (⌘Z)")
+                .disabled(!model.canUndo)
+            Button("Redo", systemImage: "arrow.uturn.forward") { model.redoCameraChange() }
+                .help("Redo camera change (⇧⌘Z)")
+                .disabled(!model.canRedo)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
     }
 }
 

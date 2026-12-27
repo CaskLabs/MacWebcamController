@@ -155,6 +155,31 @@ final class CameraAutomationServiceTests: XCTestCase, @unchecked Sendable {
     }
 
     @MainActor
+    func testRedoRestoresGroupedAutoModesAndCommandsKeepSeparateHistory() async throws {
+        let suite = "HistoryService.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        let device = AutomationMockDevice(whiteBalance: 4500, autoWhiteBalance: false)
+        let camera = CameraInfo(id: "cam", name: "Cam", modelID: "", locationID: 1, vendorID: 1, productID: 1, uvcDevice: device)
+        let service = CameraAutomationService(viewModel: model, camerasProvider: { [camera] }, defaults: defaults)
+        for value in [65, 75] {
+            let response = await service.execute(.setControl(control: "brightness", value: .absolute(value), disableAuto: false, camera: nil))
+            XCTAssertTrue(response.ok)
+        }
+        _ = await service.execute(.setAutoMode(modes: ["all"], action: .on, camera: nil))
+        XCTAssertTrue(model.autoExposureEnabled && model.whiteBalanceAutoEnabled)
+        _ = await service.execute(.undo(camera: nil))
+        XCTAssertFalse(model.autoExposureEnabled || model.whiteBalanceAutoEnabled)
+        _ = await service.execute(.undo(camera: nil))
+        XCTAssertEqual(device.currentValue(for: .brightness), 65)
+        _ = await service.execute(.redo(camera: nil))
+        XCTAssertEqual(device.currentValue(for: .brightness), 75)
+        _ = await service.execute(.redo(camera: nil))
+        XCTAssertTrue(model.autoExposureEnabled && model.whiteBalanceAutoEnabled)
+    }
+
+    @MainActor
     func testCommandReportsOnlyItsOwnHardwareFailures() async throws {
         let suite = "CommandFailures.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

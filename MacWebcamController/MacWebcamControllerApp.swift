@@ -63,6 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The status item popover can be active without an application menu.
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, NSApp.modalWindow == nil else { return event }
+            // Leave text editing, sheets and unrelated windows to the responder chain.
+            if let window = event.window, !(window.firstResponder is NSTextView),
+               (window === self.mainWindow && !self.viewModel.showingSettings ||
+                window === self.popover.contentViewController?.view.window),
+               AppShortcuts.handleHistory(event, model: self.viewModel) {
+                return nil
+            }
             let handled = AppShortcuts.handle(
                 event,
                 textSize: self.textSize,
@@ -218,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildQuickActionsMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false
         menu.font = .systemFont(ofSize: textSize.size)
 
         // Camera selection header / submenu
@@ -302,8 +310,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             let undo = NSMenuItem(title: "Undo Last Change", action: #selector(quickUndo), keyEquivalent: "")
             undo.target = self
-            undo.isEnabled = viewModel.undoSnapshot != nil
+            undo.isEnabled = viewModel.canUndo
             menu.addItem(undo)
+            let redo = NSMenuItem(title: "Redo Last Change", action: #selector(quickRedo), keyEquivalent: "")
+            redo.target = self
+            redo.isEnabled = viewModel.canRedo
+            menu.addItem(redo)
 
             if viewModel.hasSupportedControls {
                 let reset = NSMenuItem(title: "Reset All Controls", action: #selector(quickResetAll), keyEquivalent: "")
@@ -375,6 +387,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func quickToggleAutoFocus() {
         viewModel.setFocusAuto(!viewModel.focusAutoEnabled)
+    }
+
+    @objc private func quickRedo() {
+        viewModel.redoCameraChange()
     }
 
     @objc private func quickUndo() {
@@ -540,6 +556,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @MainActor
 enum AppShortcuts {
+    static func handleHistory(_ event: NSEvent, model: CameraViewModel) -> Bool {
+        guard event.type == .keyDown, event.charactersIgnoringModifiers?.lowercased() == "z" else { return false }
+        switch event.modifierFlags.intersection([.command, .shift, .control, .option]) {
+        case .command where model.canUndo: model.undoCameraChange()
+        case [.command, .shift] where model.canRedo: model.redoCameraChange()
+        default: return false
+        }
+        return true
+    }
+
     /// Match the typed character, so both a dedicated + key and Shift-= work.
     static func handle(
         _ event: NSEvent,

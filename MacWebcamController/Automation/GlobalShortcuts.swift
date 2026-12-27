@@ -15,6 +15,7 @@ enum GlobalShortcutAction: String, CaseIterable, Codable, Identifiable, Sendable
     case toggleAutoFocus
     case resetControls
     case undoChange
+    case redoChange
     case openFullControls
     case openDiagnostics
 
@@ -32,6 +33,7 @@ enum GlobalShortcutAction: String, CaseIterable, Codable, Identifiable, Sendable
         case .toggleAutoFocus:        7
         case .resetControls:          8
         case .undoChange:             9
+        case .redoChange:             12
         case .openFullControls:       10
         case .openDiagnostics:        11
         }
@@ -52,6 +54,7 @@ enum GlobalShortcutAction: String, CaseIterable, Codable, Identifiable, Sendable
         case .toggleAutoFocus:        "Toggle Auto Focus"
         case .resetControls:          "Reset All Controls"
         case .undoChange:             "Undo Last Camera Change"
+        case .redoChange:             "Redo Last Camera Change"
         case .openFullControls:       "Open Full Controls Window"
         case .openDiagnostics:        "Open Camera Diagnostics"
         }
@@ -68,6 +71,7 @@ enum GlobalShortcutAction: String, CaseIterable, Codable, Identifiable, Sendable
         case .toggleAutoFocus:        "viewfinder"
         case .resetControls:          "arrow.counterclockwise"
         case .undoChange:             "arrow.uturn.backward"
+        case .redoChange:             "arrow.uturn.forward"
         case .openFullControls:       "macwindow"
         case .openDiagnostics:        "stethoscope"
         }
@@ -91,6 +95,8 @@ enum GlobalShortcutAction: String, CaseIterable, Codable, Identifiable, Sendable
             return .setAutoMode(modes: [UVCAutoControl.autoFocus.cliName], action: .toggle, camera: nil)
         case .resetControls:
             return .resetAll(camera: nil)
+        case .redoChange:
+            return .redo(camera: nil)
         case .undoChange:
             return .undo(camera: nil)
         case .openFullControls:

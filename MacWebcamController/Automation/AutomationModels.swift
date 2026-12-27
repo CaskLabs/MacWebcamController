@@ -260,6 +260,7 @@ enum AutomationCommand: Codable, Equatable, Sendable {
     case savePreset(name: String, camera: String?)
     case cyclePreset(favoritesOnly: Bool, reverse: Bool, camera: String?)
     case undo(camera: String?)
+    case redo(camera: String?)
     case openWindow(target: AppWindowTarget)
 }
 
@@ -533,6 +534,9 @@ enum AutomationURLScheme {
                 queryItems.append(URLQueryItem(name: "direction", value: "previous"))
             }
             appendCamera(camera)
+        case .redo(let camera):
+            components.host = "redo"
+            appendCamera(camera)
         case .undo(let camera):
             components.host = "undo"
             appendCamera(camera)
@@ -721,6 +725,8 @@ enum AutomationURLScheme {
             let reverse = direction == "prev" || direction == "previous" || direction == "back"
             return .cyclePreset(favoritesOnly: boolParam("favorites", "favoritesonly"), reverse: reverse, camera: camera)
 
+        case ("redo", ""):
+            return .redo(camera: camera)
         case ("undo", ""):
             return .undo(camera: camera)
 

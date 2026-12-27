@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ControlSliderView<Accessory: View>: View {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(AppTextSize.self) private var textSize
 
     let control: UVCControl
     let box: ControlStateBox
@@ -40,10 +41,22 @@ struct ControlSliderView<Accessory: View>: View {
             HStack {
                 Text(control.displayName)
                 Spacer()
-                Text("\(Int(localValue.rounded()))")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 40, alignment: .trailing)
+                if currentState.isSupported && currentState.maximum > currentState.minimum {
+                    EditableValueField(
+                        value: Int(localValue.rounded()),
+                        fontSize: textSize.size,
+                        isEditable: !isSliderDisabled,
+                        accessibilityLabel: "\(control.displayName) value",
+                        onCommit: commitTextValue
+                    )
+                    .frame(width: max(66, textSize.size * 5))
+                    .help("Enter a value from \(currentState.minimum) to \(currentState.maximum) in steps of \(currentState.resolution)")
+                } else {
+                    Text("\(Int(localValue.rounded()))")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 40, alignment: .trailing)
+                }
             }
 
             HStack(spacing: 8) {
@@ -131,6 +144,23 @@ struct ControlSliderView<Accessory: View>: View {
         lastSentValue = defaultValue
         lastSentTime = ContinuousClock.now
         onValueChanged(defaultValue)
+    }
+
+    /// Commits a value typed into the numeric text field. Snaps to the hardware
+    /// grid and skips the write when the snapped value matches the last sent value.
+    private func commitTextValue(_ value: Int) {
+        guard isEnabled && !isSliderDisabled else { return }
+
+        throttleTask?.cancel()
+        throttleTask = nil
+        pendingValue = nil
+        let snapped = state.range.normalized(value)
+        localValue = Double(snapped)
+        if snapped != lastSentValue {
+            lastSentValue = snapped
+            lastSentTime = ContinuousClock.now
+            onValueChanged(snapped)
+        }
     }
 
     /// Leading + trailing 16ms throttle so continuous drags update the camera smoothly
@@ -320,5 +350,97 @@ final class ResettableNSSlider: NSSlider {
         super.mouseDown(with: event)
         isTrackingMouse = false
         onEditingChanged?(false)
+    }
+}
+
+// MARK: - Editable numeric value field
+
+enum ControlValueInput {
+    enum Decision: Equatable {
+        case commit(Int)
+        case revert
+    }
+
+    static func evaluate(_ text: String, currentValue: Int) -> Decision {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = Int(trimmed), parsed != currentValue else {
+            return .revert
+        }
+        return .commit(parsed)
+    }
+}
+
+/// Native editing keeps the field editor's own undo and clipboard actions.
+@MainActor
+final class EditableValueTextField: NSTextField, NSTextFieldDelegate {
+    var onValueCommit: ((Int) -> Void)?
+    var currentValue = 0
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            abortEditing()
+            stringValue = String(currentValue)
+            window?.makeFirstResponder(nil)
+            return true
+        }
+        if selector == #selector(NSResponder.insertNewline(_:)) {
+            window?.makeFirstResponder(nil)
+            return true
+        }
+        return false
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        let decision = ControlValueInput.evaluate(stringValue, currentValue: currentValue)
+        // Also restore the display when input snaps back to the same hardware step.
+        stringValue = String(currentValue)
+        if isEnabled, case .commit(let parsed) = decision { onValueCommit?(parsed) }
+    }
+}
+
+/// SwiftUI wrapper for `EditableValueTextField`.
+private struct EditableValueField: NSViewRepresentable {
+    @Environment(\.isEnabled) private var isEnabled
+
+    let value: Int
+    let fontSize: CGFloat
+    let isEditable: Bool
+    let accessibilityLabel: String
+    let onCommit: (Int) -> Void
+
+    func makeNSView(context: Context) -> EditableValueTextField {
+        let field = EditableValueTextField()
+        field.delegate = field
+        field.alignment = .right
+        field.bezelStyle = .roundedBezel
+        field.usesSingleLineMode = true
+        configure(field)
+        return field
+    }
+
+    func updateNSView(_ field: EditableValueTextField, context: Context) {
+        configure(field)
+    }
+
+    static func dismantleNSView(_ field: EditableValueTextField, coordinator: ()) {
+        field.onValueCommit = nil
+        field.abortEditing()
+    }
+
+    private func configure(_ field: EditableValueTextField) {
+        let enabled = isEnabled && isEditable
+        field.onValueCommit = onCommit
+        if !enabled || field.currentValue != value {
+            // An incoming preset, automatic mode or camera change wins over a stale draft.
+            if field.currentEditor() != nil { field.abortEditing() }
+        }
+        field.isEnabled = enabled
+        field.font = .monospacedDigitSystemFont(ofSize: fontSize, weight: .regular)
+        field.currentValue = value
+        field.setAccessibilityLabel(accessibilityLabel)
+        // Avoid clobbering text the user is actively typing.
+        if field.currentEditor() == nil {
+            field.stringValue = String(value)
+        }
     }
 }

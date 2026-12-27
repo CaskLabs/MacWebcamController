@@ -1,5 +1,38 @@
 import Foundation
 
+/// In-memory history belongs to a single camera selection. Both directions
+/// share the same limit because navigating only transfers entries between stacks.
+struct CameraHistory {
+    struct Entry: Equatable {
+        let settings: CameraPreset
+        let activeID: UUID?
+    }
+
+    static let limit = 30
+    private var past: [Entry] = []
+    private var future: [Entry] = []
+    var canUndo: Bool { !past.isEmpty }
+    var canRedo: Bool { !future.isEmpty }
+
+    mutating func record(_ entry: Entry) {
+        future.removeAll()
+        if past.last != entry { past.append(entry) }
+        if past.count > Self.limit { past.removeFirst() }
+    }
+
+    mutating func undo(current: Entry) -> Entry? {
+        guard let entry = past.popLast() else { return nil }
+        future.append(current)
+        return entry
+    }
+
+    mutating func redo(current: Entry) -> Entry? {
+        guard let entry = future.popLast() else { return nil }
+        past.append(current)
+        return entry
+    }
+}
+
 extension CameraViewModel {
     var availableGroups: [PresetGroup] {
         PresetGroup.allCases.filter { group in
@@ -40,22 +73,52 @@ extension CameraViewModel {
         return false
     }
 
+    var canUndo: Bool { !isLoading && !isAutoLocking && history.canUndo }
+    var canRedo: Bool { !isLoading && !isAutoLocking && history.canRedo }
+
+    // Reuse the same template ID so equal hardware snapshots compare equal.
+    private static let historyTemplate = CameraPreset(name: "", values: [:])
+    var historyEntry: CameraHistory.Entry {
+        .init(settings: snapshot(Self.historyTemplate), activeID: activePresetID)
+    }
+
     func rememberForUndo(_ control: UVCControl? = nil) {
         guard !applyingSnapshot else { return }
         let now = ContinuousClock.now
         defer { lastManualChange = control.map { ($0, now) } }
-        // Coalesce consecutive ticks from the same slider into a single undo.
         if let control, let lastManualChange, lastManualChange.control == control,
            now - lastManualChange.at < .milliseconds(500) { return }
-        undoSnapshot = (snapshot(CameraPreset(name: "", values: [:])), activePresetID)
+        history.record(historyEntry)
+    }
+
+    /// Presets, resets and combined auto-mode changes each count as one edit.
+    func groupedChange(_ change: () -> Void) {
+        let before = historyEntry
+        applyingSnapshot = true
+        change()
+        applyingSnapshot = false
+        lastManualChange = nil
+        if before != historyEntry { history.record(before) }
     }
 
     func undoCameraChange() {
-        guard let undoSnapshot else { return }
-        self.undoSnapshot = nil
+        guard canUndo else { return }
+        let current = historyEntry
+        if let entry = history.undo(current: current) { restoreHistory(entry) }
+    }
+
+    func redoCameraChange() {
+        guard canRedo else { return }
+        let current = historyEntry
+        if let entry = history.redo(current: current) { restoreHistory(entry) }
+    }
+
+    private func restoreHistory(_ entry: CameraHistory.Entry) {
         lastManualChange = nil
-        restore(undoSnapshot.settings)
-        activePresetID = undoSnapshot.activeID
+        applyingSnapshot = true
+        defer { applyingSnapshot = false }
+        restore(entry.settings)
+        activePresetID = presets.first { $0.id == entry.activeID }?.id
     }
 
     func canApply(_ preset: CameraPreset) -> Bool {
@@ -69,9 +132,10 @@ extension CameraViewModel {
 
     func applyPreset(_ preset: CameraPreset) {
         guard canApply(preset) else { return }
-        rememberForUndo()
-        restore(preset)
-        activePresetID = preset.id
+        groupedChange {
+            restore(preset)
+            activePresetID = preset.id
+        }
     }
 
     /// Cycles to the next (or previous) applicable preset, optionally restricted to favorites.
@@ -86,8 +150,6 @@ extension CameraViewModel {
     }
 
     private func restore(_ preset: CameraPreset) {
-        applyingSnapshot = true
-        defer { applyingSnapshot = false }
         // Queue mode changes first. setValue skips controls still managed by auto mode.
         let scope = preset.scope
         if scope.contains(.exposure), let mode = preset.autoExposureEnabled { setAutoExposure(mode) }

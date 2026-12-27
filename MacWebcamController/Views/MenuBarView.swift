@@ -9,10 +9,12 @@ struct MenuBarView: View {
     var openSettings: () -> Void
     @AppStorage("showPreviewInMenuBar") private var showPreviewInMenuBar = false
     @State private var isMenuPreviewActive = false
-    // Controls shown in the compact popover
-    private let quickControls: [UVCControl] = [
-        .brightness, .contrast, .whiteBalanceTemperature, .exposureAbsolute, .focusAbsolute
-    ]
+    @AppStorage(QuickControls.key) private var layout = QuickControls()
+    @State private var contentHeight: CGFloat = 300
+
+    private var quickControls: [UVCControl] {
+        layout.visible(on: viewModel.supportedControls)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -37,7 +39,7 @@ struct MenuBarView: View {
             HStack {
                 CameraPickerView()
                 Spacer()
-                if !viewModel.availableGroups.isEmpty { UndoCameraButton() }
+                if !viewModel.availableGroups.isEmpty { CameraHistoryButtons() }
                 if viewModel.hasAnyAutoModeSupported {
                     CompactButton(help: "Auto Adjust & Lock (stabilize auto modes and lock values)") {
                         Task { await viewModel.performAutoLock() }
@@ -60,6 +62,53 @@ struct MenuBarView: View {
                 }
             }
 
+            ScrollView {
+                cameraContent
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(contentHeight, max(240, (NSScreen.main?.visibleFrame.height ?? 800) - 200)))
+
+            if !quickControls.isEmpty {
+                Divider()
+            }
+
+            HStack(spacing: 6) {
+                CompactButton(help: "Open full controls window") {
+                    openFullControls()
+                } label: {
+                    Text("Open Full Controls")
+                }
+
+                Spacer()
+
+                CompactButton(help: "Settings", horizontalPadding: 12) {
+                    openSettings()
+                } label: {
+                    Image(systemName: "gear")
+                }
+
+                CompactButton(help: "Quit") {
+                    NSApplication.shared.terminate(nil)
+                } label: {
+                    Text("Quit")
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: max(340, 280 * textSize.scale))
+        .onDisappear {
+            isMenuPreviewActive = false
+        }
+        .onChange(of: showPreviewInMenuBar) { _, enabled in
+            if !enabled {
+                isMenuPreviewActive = false
+            }
+        }
+    }
+
+    private var cameraContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
             if showPreviewInMenuBar, let cameraID = viewModel.selectedCamera?.id {
                 if isMenuPreviewActive {
                     ZStack(alignment: .topTrailing) {
@@ -118,11 +167,15 @@ struct MenuBarView: View {
                     Text("Image controls are unavailable for this camera.")
                         .foregroundStyle(.secondary)
                 }
-                if hasSupportedQuickControls {
+                if !quickControls.isEmpty {
                     Divider()
-
                     ForEach(quickControls) { control in
-                        if viewModel.supportedControls.contains(control) {
+                        if control == .powerlineFrequency {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(control.displayName)
+                                AntiFlickerPicker().labelsHidden()
+                            }
+                        } else {
                             ControlSliderView(
                                 control: control,
                                 box: viewModel.controlBox(for: control),
@@ -147,68 +200,35 @@ struct MenuBarView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
             }
-
-            if hasSupportedQuickControls {
-                Divider()
-            }
-
-            HStack(spacing: 6) {
-                CompactButton(help: "Open full controls window") {
-                    openFullControls()
-                } label: {
-                    Text("Open Full Controls")
-                }
-
-                Spacer()
-
-                CompactButton(help: "Settings", horizontalPadding: 12) {
-                    openSettings()
-                } label: {
-                    Image(systemName: "gear")
-                }
-
-                CompactButton(help: "Quit") {
-                    NSApplication.shared.terminate(nil)
-                } label: {
-                    Text("Quit")
-                }
-            }
         }
-        .padding(14)
-        .frame(width: max(340, 280 * textSize.scale))
-        .onDisappear {
-            isMenuPreviewActive = false
-        }
-        .onChange(of: showPreviewInMenuBar) { _, enabled in
-            if !enabled {
-                isMenuPreviewActive = false
-            }
-        }
-    }
-
-    private var hasSupportedQuickControls: Bool {
-        let supported = viewModel.supportedControls
-        return quickControls.contains { supported.contains($0) }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 3)
     }
 
     private func isAutoEnabled(for control: UVCControl) -> Bool {
-        switch control {
-        case .exposureAbsolute:       return viewModel.autoExposureEnabled
-        case .whiteBalanceTemperature: return viewModel.whiteBalanceAutoEnabled
-        case .focusAbsolute:          return viewModel.focusAutoEnabled
-        default:                      return false
-        }
+        control.isManagedAutomatically(autoExposure: viewModel.autoExposureEnabled,
+                                       autoWhiteBalance: viewModel.whiteBalanceAutoEnabled,
+                                       autoFocus: viewModel.focusAutoEnabled)
+    }
+
+    private var exposureToggle: some View {
+        Toggle("Auto", isOn: Binding(
+            get: { viewModel.autoExposureEnabled },
+            set: { viewModel.setAutoExposure($0) }
+        ))
+        .toggleStyle(.switch)
+        .accessibilityLabel("Auto Exposure")
+        .help("Auto Exposure controls exposure, gain and backlight compensation")
     }
 
     @ViewBuilder
     private func autoToggle(for control: UVCControl) -> some View {
         switch control {
-        case .exposureAbsolute where viewModel.autoExposureSupported:
-            Toggle("Auto", isOn: Binding(
-                get: { viewModel.autoExposureEnabled },
-                set: { viewModel.setAutoExposure($0) }
-            ))
-            .toggleStyle(.switch)
+        case .exposureAbsolute, .gain, .backlightCompensation:
+            let managed = UVCAutoControl.autoExposure.managedControls
+            if viewModel.autoExposureSupported && quickControls.first(where: managed.contains) == control {
+                exposureToggle
+            }
         case .whiteBalanceTemperature where viewModel.whiteBalanceAutoSupported:
             Toggle("Auto", isOn: Binding(
                 get: { viewModel.whiteBalanceAutoEnabled },

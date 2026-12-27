@@ -86,6 +86,7 @@ final class AutomationModelsTests: XCTestCase {
             .savePreset(name: "Evening", camera: nil),
             .cyclePreset(favoritesOnly: true, reverse: true, camera: nil),
             .undo(camera: nil),
+            .redo(camera: "Desk"),
             .openWindow(target: .diagnostics),
             .openWindow(target: .automation)
         ]
@@ -154,6 +155,8 @@ final class AutomationModelsTests: XCTestCase {
 
         let c11 = try CLICommandParser.parse(["reset", "white-balance"])
         XCTAssertEqual(c11.mode, .execute(.resetControl(control: "white-balance", camera: nil)))
+
+        XCTAssertEqual(try CLICommandParser.parse(["redo", "--camera", "Desk"]).mode, .execute(.redo(camera: "Desk")))
 
         let c12 = try CLICommandParser.parse(["--version"])
         XCTAssertEqual(c12.mode, .version)

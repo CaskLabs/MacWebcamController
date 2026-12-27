@@ -304,20 +304,30 @@ final class CameraAutomationService {
             }
 
         case .undo(let cameraQuery):
-            await ensureReadyHandler()
-            switch await resolveAndSelectCamera(query: cameraQuery) {
-            case .failure(let error):
-                return error.response
-            case .success(let camera):
-                guard viewModel.undoSnapshot != nil else {
-                    return .failure("Nothing to undo on \"\(camera.name)\".", code: "nothing_to_undo")
-                }
-                if let failure = await executeWrites({ viewModel.undoCameraChange() }) { return failure }
-                return .success(
-                    "Undid last camera change on \"\(camera.name)\".",
-                    payload: .controls(buildControlsSnapshot(for: camera))
-                )
+            return await navigateHistory(cameraQuery, redo: false)
+        case .redo(let cameraQuery):
+            return await navigateHistory(cameraQuery, redo: true)
+        }
+    }
+
+    private func navigateHistory(_ query: String?, redo: Bool) async -> AutomationResponse {
+        await ensureReadyHandler()
+        switch await resolveAndSelectCamera(query: query) {
+        case .failure(let error):
+            return error.response
+        case .success(let camera):
+            let action = redo ? "redo" : "undo"
+            guard redo ? viewModel.canRedo : viewModel.canUndo else {
+                return .failure("Nothing to \(action) on \"\(camera.name)\".", code: "nothing_to_\(action)")
             }
+            let failure = await executeWrites {
+                if redo { viewModel.redoCameraChange() } else { viewModel.undoCameraChange() }
+            }
+            if let failure { return failure }
+            return .success(
+                "\(redo ? "Redid" : "Undid") last camera change on \"\(camera.name)\".",
+                payload: .controls(buildControlsSnapshot(for: camera))
+            )
         }
     }
 
@@ -416,9 +426,11 @@ final class CameraAutomationService {
 
         if action != .status {
             let failure = await executeWrites {
-                for mode in supported {
-                    let enabled = action == .toggle ? !autoState(for: mode).enabled : action == .on
-                    setAuto(mode, enabled: enabled)
+                viewModel.groupedChange {
+                    for mode in supported {
+                        let enabled = action == .toggle ? !autoState(for: mode).enabled : action == .on
+                        setAuto(mode, enabled: enabled)
+                    }
                 }
             }
             if let failure { return failure }

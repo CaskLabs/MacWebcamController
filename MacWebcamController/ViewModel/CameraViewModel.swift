@@ -36,7 +36,7 @@ final class CameraViewModel {
     // Presets
     var presets: [CameraPreset] = []
     var activePresetID: UUID?
-    var undoSnapshot: (settings: CameraPreset, activeID: UUID?)?
+    var history = CameraHistory()
     var lastManualChange: (control: UVCControl, at: ContinuousClock.Instant)?
     var applyingSnapshot = false
     let presetSync = PresetSync()
@@ -140,7 +140,7 @@ final class CameraViewModel {
         focusAutoSupported = false
 
         activePresetID = nil
-        undoSnapshot = nil
+        history = CameraHistory()
         lastManualChange = nil
         presets = camera.map { persistence.loadPresets(cameraID: $0.id) } ?? []
 
@@ -462,7 +462,7 @@ final class CameraViewModel {
             return
         }
 
-        rememberForUndo(control)
+        rememberForUndo(commandFailures == nil ? control : nil)
         // Optimistic UI update (scoped to this control's observable box)
         updateSingleControl(control, value: value, error: .some(nil))
         let cameraID = camera.id
@@ -686,17 +686,16 @@ final class CameraViewModel {
     }
 
     func resetToDefaults() {
-        rememberForUndo()
-        applyingSnapshot = true
-        defer { applyingSnapshot = false }
-        for control in UVCControl.allCases {
-            guard let state = controls[control], state.isSupported else { continue }
-            guard !control.isManagedAutomatically(
-                autoExposure: autoExposureEnabled,
-                autoWhiteBalance: whiteBalanceAutoEnabled,
-                autoFocus: focusAutoEnabled
-            ) else { continue }
-            setValue(state.defaultValue, for: control)
+        groupedChange {
+            for control in UVCControl.allCases {
+                guard let state = controls[control], state.isSupported else { continue }
+                guard !control.isManagedAutomatically(
+                    autoExposure: autoExposureEnabled,
+                    autoWhiteBalance: whiteBalanceAutoEnabled,
+                    autoFocus: focusAutoEnabled
+                ) else { continue }
+                setValue(state.defaultValue, for: control)
+            }
         }
     }
 
@@ -815,7 +814,8 @@ final class CameraViewModel {
         }
         guard !targetModes.isEmpty else { return .failure(.noSupportedAutoModes) }
 
-        rememberForUndo()
+        let before = historyEntry
+        lastManualChange = nil
         isAutoLocking = true
         defer { isAutoLocking = false }
 
@@ -870,8 +870,6 @@ final class CameraViewModel {
             return .failure(.cameraChanged)
         }
 
-        applyingSnapshot = true
-        defer { applyingSnapshot = false }
         for mode in lockResult.disabled {
             potentiallyDriftedControls.formUnion(mode.managedControls)
             switch mode {
@@ -885,6 +883,7 @@ final class CameraViewModel {
             updateSingleControl(control, value: value, error: .some(nil))
         }
 
+        if before != historyEntry { history.record(before) }
         return .success(AutomationAutoLockSummary(
             cameraID: cameraID,
             cameraName: cameraName,

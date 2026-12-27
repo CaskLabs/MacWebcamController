@@ -79,6 +79,7 @@ struct SettingsView: View {
                         setLaunchAtLogin(enabled)
                     }
             }
+            QuickControlSettings()
             PresetSyncSettings().id(model.selectedCameraID)
 
             Section("Automation & Integrations") {
@@ -120,6 +121,106 @@ struct SettingsView: View {
             // Revert toggle if it failed
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
         }
+    }
+}
+
+/// An empty selection intentionally hides every slider. Unknown and duplicate
+/// identifiers are ignored so a saved layout survives changes to the control list.
+struct QuickControls: RawRepresentable, Equatable {
+    static let key = "menuBarQuickControls"
+    private(set) var order: [UVCControl] = [
+        .brightness, .contrast, .whiteBalanceTemperature, .exposureAbsolute, .focusAbsolute
+    ]
+
+    init() {}
+
+    init?(rawValue: String) {
+        var seen = Set<UVCControl>()
+        let decoded = rawValue.split(separator: ",").compactMap { UVCControl(rawValue: String($0)) }
+        guard rawValue.isEmpty || !decoded.isEmpty else { return nil }
+        order = decoded.filter { seen.insert($0).inserted }
+    }
+
+    var rawValue: String { order.map(\.rawValue).joined(separator: ",") }
+    var available: [UVCControl] { UVCControl.allCases.filter { !order.contains($0) } }
+
+    func visible(on supported: Set<UVCControl>) -> [UVCControl] {
+        order.filter { supported.contains($0) }
+    }
+
+    mutating func add(_ control: UVCControl) {
+        if !order.contains(control) { order.append(control) }
+    }
+
+    mutating func remove(_ control: UVCControl) {
+        order.removeAll { $0 == control }
+    }
+
+    mutating func move(_ control: UVCControl, to index: Int) {
+        guard let source = order.firstIndex(of: control), order.indices.contains(index) else { return }
+        order.insert(order.remove(at: source), at: index)
+    }
+}
+
+private struct QuickControlSettings: View {
+    @AppStorage(QuickControls.key) private var layout = QuickControls()
+
+    var body: some View {
+        Section("Menu Bar Controls") {
+            Text("Drag to reorder. Each camera shows only the controls it supports.")
+                .foregroundStyle(.secondary)
+            ForEach(layout.order) { control in
+                HStack(spacing: 10) {
+                    Image(systemName: "line.3.horizontal")
+                        .foregroundStyle(.secondary)
+                        .draggable(control.rawValue)
+                        .help("Drag to reorder")
+                    Text(control.displayName)
+                    Spacer(minLength: 0)
+                    Button("Move \(control.displayName) up", systemImage: "chevron.up") {
+                        move(control, by: -1)
+                    }
+                    .disabled(layout.order.first == control)
+                    .help("Move up")
+                    Button("Move \(control.displayName) down", systemImage: "chevron.down") {
+                        move(control, by: 1)
+                    }
+                    .disabled(layout.order.last == control)
+                    .help("Move down")
+                    Button("Remove \(control.displayName)", systemImage: "minus.circle") {
+                        layout.remove(control)
+                    }
+                    .help("Remove from menu bar")
+                }
+                .buttonStyle(.borderless)
+                .labelStyle(.iconOnly)
+                .contentShape(Rectangle())
+                .dropDestination(for: String.self) { items, _ in
+                    guard let raw = items.first, let source = UVCControl(rawValue: raw),
+                          layout.order.contains(source), let target = layout.order.firstIndex(of: control)
+                    else { return false }
+                    layout.move(source, to: target)
+                    return true
+                }
+            }
+            HStack {
+                Menu("Add Control") {
+                    ForEach(layout.available) { control in
+                        Button(control.displayName) { layout.add(control) }
+                    }
+                }
+                .disabled(layout.available.isEmpty)
+                .fixedSize()
+                Spacer()
+                Button("Restore Defaults") { layout = QuickControls() }
+                    .disabled(layout == QuickControls())
+            }
+        }
+    }
+
+    private func move(_ control: UVCControl, by offset: Int) {
+        guard let index = layout.order.firstIndex(of: control) else { return }
+        layout.move(control, to: index + offset)
     }
 }
 

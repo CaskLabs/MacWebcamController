@@ -24,6 +24,7 @@ MacWebcamController exposes native actions in the macOS **Shortcuts** app and **
 | **Auto Adjust & Lock Camera** | Enables auto modes briefly to settle, reads hardware values, and locks them manually |
 | **Reset Camera Controls** | Resets supported manual controls to device defaults |
 | **Undo Last Camera Change** | Restores the previous settings snapshot |
+| **Redo Last Camera Change** | Reapplies the last undone camera change |
 | **Open MacWebcamController Window** | Opens Controls, Settings, Diagnostics, or Automation |
 
 ---
@@ -36,20 +37,20 @@ MacWebcamController exposes native actions in the macOS **Shortcuts** app and **
   - Next / Previous Favorite Preset
   - Auto Adjust & Lock
   - Toggle Auto Exposure / Auto White Balance / Auto Focus
-  - Reset All Controls / Undo Last Change
+  - Reset All Controls / Undo Last Change / Redo Last Change
   - Open Full Controls / Open Camera Diagnostics
 
 ---
 
 ## 3. Menu Bar Quick Actions
 
-- **Left-click** the menu bar icon for quick sliders, favorite presets, **Auto Adjust & Lock**, Undo, and Reset.
+- **Left-click** the menu bar icon for quick sliders, favorite presets, **Auto Adjust & Lock**, Undo, Redo, and Reset.
 - **Right-click** the menu bar icon for instant Quick Actions without opening the popover:
   - Switch Camera submenu
   - Favorite presets & All Presets submenu + Next Favorite Preset
   - Auto Adjust & Lock
   - Auto Exposure / Auto White Balance / Auto Focus checkmarks
-  - Undo Last Change & Reset All Controls
+  - Undo Last Change, Redo Last Change & Reset All Controls
   - Open Full Controls (`⌘O`), Automation & Integrations (`⇧⌘A`), Camera Diagnostics (`⇧⌘D`), Settings (`⌘,`)
 
 ---
@@ -75,6 +76,7 @@ URL scheme automation is enabled by default and can be toggled in **Settings →
 | Auto Adjust & Lock | `macwebcamcontroller://auto-lock` (optional `&mode=exposure,focus&settleMs=1200`) |
 | Select camera | `macwebcamcontroller://camera/select?name=Logitech%20Brio` |
 | Undo last change | `macwebcamcontroller://undo` |
+| Redo last change | `macwebcamcontroller://redo` |
 | Open window / popover | `macwebcamcontroller://open/controls` (`settings`, `diagnostics`, `automation`, `popover`) |
 
 Tip: From any preset's `…` menu in the main window, choose **Copy Automation URL** or **Copy CLI Command**.
@@ -95,6 +97,8 @@ sudo ln -sf /Applications/MacWebcamController.app/Contents/MacOS/mwc /usr/local/
 ### How It Works
 - When **MacWebcamController.app** is running, `mwc` talks to it over a user-private local Unix domain socket (`AF_UNIX`, permissions `0600`) so the GUI, active preset badge, undo history, and widget stay instantly in sync.
 - When the app is not running (or when `--direct` is passed), `mwc` automatically falls back to direct USB UVC communication using the app's shared preferences domain (`com.macwebcamcontroller.app`).
+
+`mwc undo` and `mwc redo` require the running app. They share the current camera selection's 30-step history with the UI, Apple Shortcuts and the URL scheme. Selecting another camera clears the history. Use `--json` to check for `nothing_to_undo`, `nothing_to_redo` or `app_not_running`.
 
 In direct mode, `preset cycle` remembers the last successfully applied or saved preset separately for each camera across CLI invocations. It wraps in either direction and skips presets with no applicable settings. If the last preset is missing or outside the current filter, cycling starts with the first match, or the last match with `--previous`. The running app uses its own active preset.
 
@@ -122,6 +126,7 @@ mwc preset cycle --direct --favorites --previous
 mwc reset
 mwc reset brightness
 mwc undo
+mwc redo
 mwc open diagnostics
 mwc status --json
 ```
