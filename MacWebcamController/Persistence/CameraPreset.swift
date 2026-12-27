@@ -62,6 +62,14 @@ extension CameraPreset {
     var scope: Set<PresetGroup> { groups ?? Set(PresetGroup.allCases) }
     var includedControls: Set<UVCControl> { Set(scope.flatMap(\.controls)) }
 
+    static func next(in candidates: [CameraPreset], after id: UUID?, reverse: Bool) -> CameraPreset? {
+        guard let id, let index = candidates.firstIndex(where: { $0.id == id }) else {
+            return reverse ? candidates.last : candidates.first
+        }
+        let offset = reverse ? -1 : 1
+        return candidates[(index + offset + candidates.count) % candidates.count]
+    }
+
     // Keyboard assignments and automatic activation belong to the local camera.
     var portable: Self {
         var copy = self

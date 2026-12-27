@@ -1,11 +1,5 @@
 import Foundation
 
-enum CLIAppInfo {
-    static var version: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
-    }
-}
-
 private func writeStderr(_ text: String) {
     FileHandle.standardError.write(Data((text + "\n").utf8))
 }

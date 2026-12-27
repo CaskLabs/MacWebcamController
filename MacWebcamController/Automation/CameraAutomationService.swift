@@ -147,13 +147,8 @@ final class CameraAutomationService {
                         code: "auto_mode_locked"
                     )
                 }
-                viewModel.resetControl(control)
-                await settleIO()
+                if let failure = await executeWrites({ viewModel.resetControl(control) }) { return failure }
                 let updated = viewModel.controls[control] ?? state
-                if let err = updated.error {
-                    return .failure(err, code: "hardware_error")
-                }
-                onStateChanged?()
                 return .success(
                     "Reset \(control.displayName) to default (\(updated.currentValue)).",
                     payload: .control(summarizeControl(control, state: updated))
@@ -169,9 +164,7 @@ final class CameraAutomationService {
                 guard viewModel.hasSupportedControls else {
                     return .failure("No controllable UVC settings available on \"\(camera.name)\".", code: "no_uvc_controls")
                 }
-                viewModel.resetToDefaults()
-                await settleIO()
-                onStateChanged?()
+                if let failure = await executeWrites({ viewModel.resetToDefaults() }) { return failure }
                 return .success(
                     "Reset supported manual controls on \"\(camera.name)\" to device defaults.",
                     payload: .controls(buildControlsSnapshot(for: camera))
@@ -218,18 +211,9 @@ final class CameraAutomationService {
             case .failure(let error):
                 return error.response
             case .success:
-                let result = await viewModel.autoLock(modes: requestedModes, settleMilliseconds: settleMilliseconds)
-                switch result {
-                case .success(let summary):
-                    onStateChanged?()
-                    let modeList = summary.lockedModes.map(\.mode).joined(separator: ", ")
-                    let msg = summary.lockedModes.isEmpty
-                        ? "Auto Adjust & Lock completed with no modes locked."
-                        : "Auto Adjust & Lock locked \(modeList) on \"\(summary.cameraName)\"."
-                    return .success(msg, payload: .autoLock(summary))
-                case .failure(let error):
-                    return .failure(error.localizedDescription, code: "auto_lock_failed")
-                }
+                let response = await viewModel.performAutoLock(modes: requestedModes, settleMilliseconds: settleMilliseconds)
+                onStateChanged?()
+                return response
             }
 
         case .listPresets(let cameraQuery):
@@ -261,9 +245,7 @@ final class CameraAutomationService {
                             code: "preset_not_applicable"
                         )
                     }
-                    viewModel.applyPreset(preset)
-                    await settleIO()
-                    onStateChanged?()
+                    if let failure = await executeWrites({ viewModel.applyPreset(preset) }) { return failure }
                     return .success(
                         "Applied preset \"\(preset.name)\" on \"\(camera.name)\".",
                         payload: .preset(summarizePreset(preset))
@@ -306,12 +288,15 @@ final class CameraAutomationService {
             case .failure(let error):
                 return error.response
             case .success(let camera):
-                guard let applied = viewModel.cyclePreset(favoritesOnly: favoritesOnly, reverse: reverse) else {
+                var applied: CameraPreset?
+                let failure = await executeWrites {
+                    applied = viewModel.cyclePreset(favoritesOnly: favoritesOnly, reverse: reverse)
+                }
+                if let failure { return failure }
+                guard let applied else {
                     let scope = favoritesOnly ? "favorite presets" : "presets"
                     return .failure("No applicable \(scope) found on \"\(camera.name)\".", code: "no_presets")
                 }
-                await settleIO()
-                onStateChanged?()
                 return .success(
                     "Applied preset \"\(applied.name)\" on \"\(camera.name)\".",
                     payload: .preset(summarizePreset(applied))
@@ -327,9 +312,7 @@ final class CameraAutomationService {
                 guard viewModel.undoSnapshot != nil else {
                     return .failure("Nothing to undo on \"\(camera.name)\".", code: "nothing_to_undo")
                 }
-                viewModel.undoCameraChange()
-                await settleIO()
-                onStateChanged?()
+                if let failure = await executeWrites({ viewModel.undoCameraChange() }) { return failure }
                 return .success(
                     "Undid last camera change on \"\(camera.name)\".",
                     payload: .controls(buildControlsSnapshot(for: camera))
@@ -369,6 +352,18 @@ final class CameraAutomationService {
 
     // MARK: - Private Execution Helpers
 
+    private func executeWrites(_ changes: () -> Void) async -> AutomationResponse? {
+        let cameraID = viewModel.selectedCameraID
+        let failures = await viewModel.performWrites(changes)
+        onStateChanged?()
+        guard cameraID == viewModel.selectedCameraID else {
+            return .failure("Camera selection changed during the operation.", code: "camera_changed")
+        }
+        guard !failures.isEmpty else { return nil }
+        let message = failures.map { "\($0.controlName): \($0.errorDescription)" }.joined(separator: "\n")
+        return .failure(message, code: "hardware_error")
+    }
+
     private func executeSetControl(
         _ control: UVCControl,
         spec: ControlValueSpec,
@@ -385,17 +380,10 @@ final class CameraAutomationService {
                     code: "auto_mode_locked"
                 )
             }
-            switch control {
-            case .exposureAbsolute, .gain, .backlightCompensation:
-                viewModel.setAutoExposure(false)
-            case .whiteBalanceTemperature:
-                viewModel.setWhiteBalanceAuto(false)
-            case .focusAbsolute:
-                viewModel.setFocusAuto(false)
-            default:
-                break
+            if let mode = UVCAutoControl.allCases.first(where: { $0.managedControls.contains(control) }),
+               let failure = await executeWrites({ setAuto(mode, enabled: false) }) {
+                return failure
             }
-            await settleIO()
             if isManagedByAuto(control) {
                 return .failure(
                     "Could not disable automatic mode for \(control.displayName).",
@@ -405,14 +393,8 @@ final class CameraAutomationService {
         }
 
         let target = spec.resolve(current: state.currentValue, range: state.range)
-        viewModel.setValue(target, for: control)
-        await settleIO()
-
+        if let failure = await executeWrites({ viewModel.setValue(target, for: control) }) { return failure }
         let updated = viewModel.controls[control] ?? state
-        if let error = updated.error {
-            return .failure(error, code: "hardware_error")
-        }
-        onStateChanged?()
         return .success(
             "Set \(control.displayName) to \(updated.currentValue).",
             payload: .control(summarizeControl(control, state: updated))
@@ -423,38 +405,23 @@ final class CameraAutomationService {
         _ modes: [UVCAutoControl],
         action: AutoModeAction
     ) async -> AutomationResponse {
-        var appliedAny = false
-        var unsupportedNames: [String] = []
-
-        for mode in modes {
-            let (supported, current) = autoState(for: mode)
-            guard supported else {
-                unsupportedNames.append(mode.displayName)
-                continue
-            }
-            appliedAny = true
-            switch action {
-            case .status:
-                break
-            case .on:
-                setAuto(mode, enabled: true)
-            case .off:
-                setAuto(mode, enabled: false)
-            case .toggle:
-                setAuto(mode, enabled: !current)
-            }
-        }
-
-        guard appliedAny else {
+        let supported = modes.filter { autoState(for: $0).supported }
+        guard !supported.isEmpty else {
+            let names = modes.map(\.displayName).joined(separator: ", ")
             return .failure(
-                "Requested automatic mode(s) not supported by this camera (\(unsupportedNames.joined(separator: ", "))).",
+                "Requested automatic mode(s) not supported by this camera (\(names)).",
                 code: "unsupported_auto_mode"
             )
         }
 
         if action != .status {
-            await settleIO()
-            onStateChanged?()
+            let failure = await executeWrites {
+                for mode in supported {
+                    let enabled = action == .toggle ? !autoState(for: mode).enabled : action == .on
+                    setAuto(mode, enabled: enabled)
+                }
+            }
+            if let failure { return failure }
         }
 
         let summaries = modes.map { summarizeAutoMode($0) }
@@ -487,12 +454,6 @@ final class CameraAutomationService {
             autoWhiteBalance: viewModel.whiteBalanceAutoEnabled,
             autoFocus: viewModel.focusAutoEnabled
         )
-    }
-
-    private func settleIO() async {
-        await viewModel.drainIOQueue()
-        // Allow MainActor Tasks enqueued at the end of ioQueue operations (e.g. error readbacks) to run.
-        await Task.yield()
     }
 
     private func resolveAndSelectCamera(query: String?) async -> Result<CameraInfo, AutomationResponseError> {

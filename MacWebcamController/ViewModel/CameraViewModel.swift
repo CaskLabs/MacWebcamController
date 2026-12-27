@@ -87,7 +87,24 @@ final class CameraViewModel {
         ioQueue.async(execute: work)
     }
 
-    nonisolated private func recordFailure(_ entry: FailedControlRequest) {
+    // Capture only writes queued synchronously by this command. Other commands or
+    // slider edits may run while we await USB completion on the shared queue.
+    @ObservationIgnored private var commandFailures: ControlFailureLog?
+
+    func performWrites(_ changes: () -> Void) async -> [FailedControlRequest] {
+        let failures = ControlFailureLog()
+        commandFailures = failures
+        changes()
+        commandFailures = nil
+        await drainIOQueue()
+        // Let pending UI corrections run before a retry. The error result itself
+        // comes directly from the serial queue and does not depend on task order.
+        await Task.yield()
+        return failures.entries().reversed()
+    }
+
+    nonisolated private func recordFailure(_ batch: ControlFailureLog?, _ entry: FailedControlRequest) {
+        batch?.record(entry)
         failureLog.record(entry)
         Task { @MainActor [weak self] in
             // A clear may have happened since the I/O queue recorded this request.
@@ -454,12 +471,16 @@ final class CameraViewModel {
         let coalescer = writeCoalescer
         let generation = coalescer.nextGeneration(for: control)
 
-        ioQueue.async { [weak self] in
+        ioQueue.async { [weak self, commandFailures] in
             guard request?.isCancelled == false,
                   coalescer.isLatest(generation, for: control) else { return }
             do {
-                try device.setValue(value, for: control)
-                persistence.save(value: value, for: control, cameraID: cameraID)
+                if commandFailures != nil {
+                    _ = try device.writeAndReadBack(value, for: control, cameraID: cameraID, persistence: persistence)
+                } else {
+                    try device.setValue(value, for: control)
+                    persistence.save(value: value, for: control, cameraID: cameraID)
+                }
             } catch {
                 #if DEBUG
                 print("[UVC] setValue failed for \(control.rawValue): \(error)")
@@ -513,7 +534,7 @@ final class CameraViewModel {
                             self.updateSingleControl(control, value: actualValue, error: .some(nil))
                         }
                     } else {
-                        self?.recordFailure(FailedControlRequest(
+                        self?.recordFailure(commandFailures, FailedControlRequest(
                             cameraID: cameraID,
                             controlName: control.displayName,
                             controlKey: control.rawValue,
@@ -530,7 +551,7 @@ final class CameraViewModel {
                         }
                     }
                 } else {
-                    self?.recordFailure(FailedControlRequest(
+                    self?.recordFailure(commandFailures, FailedControlRequest(
                         cameraID: cameraID,
                         controlName: control.displayName,
                         controlKey: control.rawValue,
@@ -563,7 +584,7 @@ final class CameraViewModel {
         let cameraID = camera.id
         let request = loadRequest
 
-        ioQueue.async { [weak self] in
+        ioQueue.async { [weak self, commandFailures] in
             guard request?.isCancelled == false else { return }
             do {
                 try device.setAutoExposure(enabled: enabled)
@@ -571,7 +592,7 @@ final class CameraViewModel {
                 #if DEBUG
                 print("[UVC] setAutoExposure failed: \(error)")
                 #endif
-                self?.recordFailure(FailedControlRequest(
+                self?.recordFailure(commandFailures, FailedControlRequest(
                     cameraID: cameraID,
                     controlName: UVCAutoControl.autoExposure.displayName,
                     controlKey: UVCAutoControl.autoExposure.rawValue,
@@ -601,7 +622,7 @@ final class CameraViewModel {
         let cameraID = camera.id
         let request = loadRequest
 
-        ioQueue.async { [weak self] in
+        ioQueue.async { [weak self, commandFailures] in
             guard request?.isCancelled == false else { return }
             do {
                 try device.setWhiteBalanceAuto(enabled)
@@ -609,7 +630,7 @@ final class CameraViewModel {
                 #if DEBUG
                 print("[UVC] setWhiteBalanceAuto failed: \(error)")
                 #endif
-                self?.recordFailure(FailedControlRequest(
+                self?.recordFailure(commandFailures, FailedControlRequest(
                     cameraID: cameraID,
                     controlName: UVCAutoControl.autoWhiteBalance.displayName,
                     controlKey: UVCAutoControl.autoWhiteBalance.rawValue,
@@ -639,7 +660,7 @@ final class CameraViewModel {
         let cameraID = camera.id
         let request = loadRequest
 
-        ioQueue.async { [weak self] in
+        ioQueue.async { [weak self, commandFailures] in
             guard request?.isCancelled == false else { return }
             do {
                 try device.setFocusAuto(enabled)
@@ -647,7 +668,7 @@ final class CameraViewModel {
                 #if DEBUG
                 print("[UVC] setFocusAuto failed: \(error)")
                 #endif
-                self?.recordFailure(FailedControlRequest(
+                self?.recordFailure(commandFailures, FailedControlRequest(
                     cameraID: cameraID,
                     controlName: UVCAutoControl.autoFocus.displayName,
                     controlKey: UVCAutoControl.autoFocus.rawValue,
@@ -749,6 +770,22 @@ final class CameraViewModel {
         }
     }
 
+    @discardableResult
+    func performAutoLock(modes: [UVCAutoControl]? = nil, settleMilliseconds: Int = 1200) async -> AutomationResponse {
+        let request = loadRequest
+        let result = await autoLock(modes: modes, settleMilliseconds: settleMilliseconds)
+        let response: AutomationResponse
+        switch result {
+        case .success(let summary): response = summary.response
+        case .failure(let error): response = .failure(error.localizedDescription, code: "auto_lock_failed")
+        }
+        // A late completion must not overwrite a new camera's status or disconnection error.
+        if request === loadRequest {
+            errorMessage = response.ok ? nil : response.message
+        }
+        return response
+    }
+
     /// Enables supported auto modes, waits for hardware stabilization, reads back settled values,
     /// disables auto modes, and locks the captured manual values on hardware.
     func autoLock(
@@ -792,23 +829,9 @@ final class CameraViewModel {
         let modesToEnable = targetModes
 
         // Phase 1: Enable requested auto modes on hardware.
-        let enableResult: (enabled: [UVCAutoControl], errors: [String]) = await withCheckedContinuation { continuation in
+        let enableResult: AutoLockHardware = await withCheckedContinuation { continuation in
             ioQueue.async {
-                var enabled: [UVCAutoControl] = []
-                var errors: [String] = []
-                for mode in modesToEnable {
-                    do {
-                        switch mode {
-                        case .autoExposure:     try device.setAutoExposure(enabled: true)
-                        case .autoWhiteBalance: try device.setWhiteBalanceAuto(true)
-                        case .autoFocus:        try device.setFocusAuto(true)
-                        }
-                        enabled.append(mode)
-                    } catch {
-                        errors.append("Enable \(mode.displayName): \(error.localizedDescription)")
-                    }
-                }
-                continuation.resume(returning: (enabled, errors))
+                continuation.resume(returning: AutoLockHardware(enabling: modesToEnable, on: device))
             }
         }
 
@@ -834,69 +857,12 @@ final class CameraViewModel {
         }
 
         // Phase 3: Sample settled hardware values, disable auto modes, and write/lock values.
-        struct LockPhaseResult: Sendable {
-            let lockedModes: [UVCAutoControl]
-            let entries: [AutomationAutoLockEntry]
-            let finalValues: [UVCControl: Int]
-            let errors: [String]
-        }
-
-        let lockResult: LockPhaseResult = await withCheckedContinuation { continuation in
+        let lockResult: AutoLockHardware = await withCheckedContinuation { continuation in
             ioQueue.async {
-                var lockedModes: [UVCAutoControl] = []
-                var entries: [AutomationAutoLockEntry] = []
-                var finalValues: [UVCControl: Int] = [:]
-                var errors = enableResult.errors
-
-                for mode in enableResult.enabled {
-                    // Read current hardware values while settled before switching back to manual.
-                    var captured: [(UVCControl, Int)] = []
-                    for control in mode.managedControls where supportedSnapshot.contains(control) {
-                        if let current = try? device.getValue(for: control) {
-                            let target = rangesSnapshot[control]?.normalized(current) ?? current
-                            captured.append((control, target))
-                        }
-                    }
-
-                    // Disable auto mode.
-                    do {
-                        switch mode {
-                        case .autoExposure:     try device.setAutoExposure(enabled: false)
-                        case .autoWhiteBalance: try device.setWhiteBalanceAuto(false)
-                        case .autoFocus:        try device.setFocusAuto(false)
-                        }
-                    } catch {
-                        errors.append("Disable \(mode.displayName): \(error.localizedDescription)")
-                        continue
-                    }
-
-                    // Lock captured values explicitly on hardware and read back final quantized values.
-                    var lockedMap: [String: Int] = [:]
-                    for (control, target) in captured {
-                        do {
-                            try device.setValue(target, for: control)
-                            let actual = (try? device.getValue(for: control)) ?? target
-                            persistence.save(value: actual, for: control, cameraID: cameraID)
-                            finalValues[control] = actual
-                            lockedMap[control.cliName] = actual
-                        } catch {
-                            let fallback = (try? device.getValue(for: control)) ?? target
-                            finalValues[control] = fallback
-                            lockedMap[control.cliName] = fallback
-                            errors.append("Lock \(control.displayName): \(error.localizedDescription)")
-                        }
-                    }
-
-                    lockedModes.append(mode)
-                    entries.append(AutomationAutoLockEntry(mode: mode.cliName, lockedValues: lockedMap))
-                }
-
-                continuation.resume(returning: LockPhaseResult(
-                    lockedModes: lockedModes,
-                    entries: entries,
-                    finalValues: finalValues,
-                    errors: errors
-                ))
+                var result = enableResult
+                result.finish(on: device, cameraID: cameraID, persistence: persistence,
+                              supported: supportedSnapshot, ranges: rangesSnapshot)
+                continuation.resume(returning: result)
             }
         }
 
@@ -906,7 +872,8 @@ final class CameraViewModel {
 
         applyingSnapshot = true
         defer { applyingSnapshot = false }
-        for mode in lockResult.lockedModes {
+        for mode in lockResult.disabled {
+            potentiallyDriftedControls.formUnion(mode.managedControls)
             switch mode {
             case .autoExposure:     autoExposureEnabled = false
             case .autoWhiteBalance: whiteBalanceAutoEnabled = false

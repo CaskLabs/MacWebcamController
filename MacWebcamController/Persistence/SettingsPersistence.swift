@@ -131,6 +131,16 @@ struct SettingsPersistence: @unchecked Sendable {
 
     private func presetsKey(for cameraID: String) -> String { "presets.\(cameraID)" }
 
+    // Each direct CLI invocation runs in a new process. Store the position by ID
+    // so reordering or removing presets cannot silently select a different item.
+    func directPresetID(cameraID: String) -> UUID? {
+        defaults.string(forKey: "directPresetID.\(cameraID)").flatMap(UUID.init(uuidString:))
+    }
+
+    func saveDirectPresetID(_ id: UUID, cameraID: String) {
+        defaults.set(id.uuidString, forKey: "directPresetID.\(cameraID)")
+    }
+
     func loadPresets(cameraID: String) -> [CameraPreset] {
         guard let data = defaults.data(forKey: presetsKey(for: cameraID)),
               let presets = try? JSONDecoder().decode([CameraPreset].self, from: data)

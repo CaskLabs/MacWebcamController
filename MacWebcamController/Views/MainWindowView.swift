@@ -22,7 +22,7 @@ struct MainWindowView: View {
                         if !viewModel.availableGroups.isEmpty { UndoCameraButton() }
                         if viewModel.hasAnyAutoModeSupported {
                             Button {
-                                Task { _ = await viewModel.autoLock() }
+                                Task { await viewModel.performAutoLock() }
                             } label: {
                                 if viewModel.isAutoLocking {
                                     HStack(spacing: 4) {

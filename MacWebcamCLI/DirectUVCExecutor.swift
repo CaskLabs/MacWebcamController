@@ -1,5 +1,14 @@
 import AVFoundation
 import Foundation
+#if MWC_TESTS
+@testable import MacWebcamController
+#endif
+
+enum CLIAppInfo {
+    static var version: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
+    }
+}
 
 /// Standalone headless executor used by `mwc` when `MacWebcamController.app` is not running
 /// (or when `--direct` is passed). Reuses the app's exact UVC discovery, camera matching, and
@@ -13,13 +22,15 @@ enum DirectUVCExecutor {
         } else {
             UserDefaults(suiteName: appDefaultsSuite) ?? .standard
         }
-        let persistence = SettingsPersistence(defaults: defaults)
-
         if case .openWindow(let target) = command {
             return openViaURLScheme(.openWindow(target: target))
         }
 
-        let cameras = discoverCameras()
+        return execute(command, cameras: discoverCameras(), defaults: defaults)
+    }
+
+    static func execute(_ command: AutomationCommand, cameras: [CameraInfo], defaults: UserDefaults) -> AutomationResponse {
+        let persistence = SettingsPersistence(defaults: defaults)
 
         switch command {
         case .status:
@@ -158,12 +169,18 @@ enum DirectUVCExecutor {
                 guard !snapshot.controls.isEmpty else {
                     return .failure("No controllable UVC settings available on \"\(camera.name)\".", code: "no_uvc_controls")
                 }
+                var errors: [String] = []
                 for item in snapshot.controls where !item.managedByAuto {
-                    if let control = UVCControl(rawValue: item.key) {
-                        try? device.setValue(item.defaultValue, for: control)
-                        let actual = (try? device.getValue(for: control)) ?? item.defaultValue
-                        persistence.save(value: actual, for: control, cameraID: camera.id)
+                    guard let control = UVCControl(rawValue: item.key) else { continue }
+                    do {
+                        _ = try device.writeAndReadBack(item.defaultValue, for: control,
+                                                        cameraID: camera.id, persistence: persistence)
+                    } catch {
+                        errors.append("Reset \(control.displayName): \(error.localizedDescription)")
                     }
+                }
+                if !errors.isEmpty {
+                    return .failure(errors.joined(separator: "\n"), code: "hardware_error")
                 }
                 return .success(
                     "Reset supported manual controls on \"\(camera.name)\" to device defaults.",
@@ -237,11 +254,11 @@ enum DirectUVCExecutor {
                 guard let preset = matchPreset(query: query, in: presets) else {
                     return .failure("Preset '\(query)' not found for \"\(camera.name)\".", code: "preset_not_found")
                 }
-                applyDirectPreset(preset, cameraID: camera.id, device: device, persistence: persistence)
-                return .success(
-                    "Applied preset \"\(preset.name)\" on \"\(camera.name)\".",
-                    payload: .preset(summarizePreset(preset, isActive: true))
-                )
+                let plan = DirectPresetPlan(preset, device: device, autos: readAutoStates(on: device))
+                guard plan.isApplicable else {
+                    return .failure("Preset \"\(preset.name)\" has no applicable controls.", code: "preset_not_applicable")
+                }
+                return applyDirectPreset(plan, camera: camera, device: device, persistence: persistence)
             }
 
         case .savePreset(let name, let cameraQuery):
@@ -284,6 +301,7 @@ enum DirectUVCExecutor {
                     presets.append(preset)
                 }
                 persistence.savePresets(presets, cameraID: camera.id)
+                persistence.saveDirectPresetID(preset.id, cameraID: camera.id)
                 return .success(
                     "Saved preset \"\(preset.name)\" on \"\(camera.name)\".",
                     payload: .preset(summarizePreset(preset, isActive: true))
@@ -296,15 +314,16 @@ enum DirectUVCExecutor {
                 return error.response
             case .success(let (camera, device)):
                 let presets = persistence.loadPresets(cameraID: camera.id)
-                let candidates = favoritesOnly ? presets.filter { $0.favorite == true } : presets
-                guard let chosen = reverse ? candidates.last : candidates.first else {
-                    return .failure("No presets available to cycle on \"\(camera.name)\".", code: "no_presets")
+                let autos = readAutoStates(on: device)
+                let candidates = presets.filter {
+                    (!favoritesOnly || $0.favorite == true) && DirectPresetPlan($0, device: device, autos: autos).isApplicable
                 }
-                applyDirectPreset(chosen, cameraID: camera.id, device: device, persistence: persistence)
-                return .success(
-                    "Applied preset \"\(chosen.name)\" on \"\(camera.name)\".",
-                    payload: .preset(summarizePreset(chosen, isActive: true))
-                )
+                let last = persistence.directPresetID(cameraID: camera.id)
+                guard let chosen = CameraPreset.next(in: candidates, after: last, reverse: reverse) else {
+                    return .failure("No applicable presets to cycle on \"\(camera.name)\".", code: "no_presets")
+                }
+                let plan = DirectPresetPlan(chosen, device: device, autos: autos)
+                return applyDirectPreset(plan, camera: camera, device: device, persistence: persistence)
             }
 
         case .undo:
@@ -443,7 +462,9 @@ enum DirectUVCExecutor {
 
     // MARK: - Direct Hardware Operations
 
-    private static func readAutoStates(on device: any CameraControlling) -> (ae: (Bool, Bool), wb: (Bool, Bool), af: (Bool, Bool)) {
+    private typealias AutoStates = (ae: (Bool, Bool), wb: (Bool, Bool), af: (Bool, Bool))
+
+    private static func readAutoStates(on device: any CameraControlling) -> AutoStates {
         let aeMode = device.cameraTerminalID != 0 ? (try? device.getAutoExposureMode()) : nil
         let aeSupported = device.isAutoExposureSupported || aeMode != nil
         let aeEnabled = aeMode.map { $0 != 1 } ?? false
@@ -590,9 +611,7 @@ enum DirectUVCExecutor {
         )
         let target = spec.resolve(current: before.currentValue, range: range)
         do {
-            try device.setValue(target, for: control)
-            let actual = (try? device.getValue(for: control)) ?? target
-            persistence.save(value: actual, for: control, cameraID: camera.id)
+            let actual = try device.writeAndReadBack(target, for: control, cameraID: camera.id, persistence: persistence)
             let summary = AutomationControlSummary(
                 key: control.rawValue,
                 slug: control.cliName,
@@ -688,70 +707,22 @@ enum DirectUVCExecutor {
             return .failure("This camera does not support any requested automatic modes.", code: "auto_lock_failed")
         }
 
-        var enabled: [UVCAutoControl] = []
-        var errors: [String] = []
-        for mode in targetModes {
-            do {
-                switch mode {
-                case .autoExposure:     try device.setAutoExposure(enabled: true)
-                case .autoWhiteBalance: try device.setWhiteBalanceAuto(true)
-                case .autoFocus:        try device.setFocusAuto(true)
-                }
-                enabled.append(mode)
-            } catch {
-                errors.append("Enable \(mode.displayName): \(error.localizedDescription)")
-            }
-        }
-
+        var result = AutoLockHardware(enabling: targetModes, on: device)
         let clampedMs = max(0, min(10_000, settleMilliseconds))
-        if clampedMs > 0 && !enabled.isEmpty {
+        if clampedMs > 0 && !result.enabled.isEmpty {
             Thread.sleep(forTimeInterval: Double(clampedMs) / 1000.0)
         }
 
-        var entries: [AutomationAutoLockEntry] = []
-        for mode in enabled {
-            var captured: [(UVCControl, Int)] = []
-            for control in mode.managedControls {
-                if let current = try? device.getValue(for: control) {
-                    captured.append((control, current))
-                }
-            }
-            do {
-                switch mode {
-                case .autoExposure:     try device.setAutoExposure(enabled: false)
-                case .autoWhiteBalance: try device.setWhiteBalanceAuto(false)
-                case .autoFocus:        try device.setFocusAuto(false)
-                }
-            } catch {
-                errors.append("Disable \(mode.displayName): \(error.localizedDescription)")
-                continue
-            }
-            var lockedMap: [String: Int] = [:]
-            for (control, val) in captured {
-                if let range = try? device.getRange(for: control, currentValue: val) {
-                    let target = range.normalized(val)
-                    try? device.setValue(target, for: control)
-                    let actual = (try? device.getValue(for: control)) ?? target
-                    persistence.save(value: actual, for: control, cameraID: camera.id)
-                    lockedMap[control.cliName] = actual
-                }
-            }
-            entries.append(AutomationAutoLockEntry(mode: mode.cliName, lockedValues: lockedMap))
-        }
-
-        let summary = AutomationAutoLockSummary(
+        let supported = Set(UVCControl.allCases.filter { device.isSupported($0) })
+        result.finish(on: device, cameraID: camera.id, persistence: persistence, supported: supported)
+        return AutomationAutoLockSummary(
             cameraID: camera.id,
             cameraName: camera.name,
             settleMilliseconds: clampedMs,
-            lockedModes: entries,
+            lockedModes: result.entries,
             skippedModes: skipped,
-            errors: errors
-        )
-        let lockedList = entries.map(\.mode).joined(separator: ", ")
-        return .success(
-            "Auto Adjust & Lock locked \(lockedList) on \"\(camera.name)\".",
-            payload: .autoLock(summary)
-        )
+            errors: result.errors
+        ).response
     }
 
     private static func matchPreset(query: String, in presets: [CameraPreset]) -> CameraPreset? {
@@ -769,34 +740,71 @@ enum DirectUVCExecutor {
         return partial.count == 1 ? partial[0] : nil
     }
 
+    /// Compute applicable writes without changing the camera while filtering the library.
+    private struct DirectPresetPlan {
+        let preset: CameraPreset
+        var modes: [(UVCAutoControl, Bool)] = []
+        var values: [(UVCControl, Int)] = []
+        var isApplicable: Bool { !modes.isEmpty || !values.isEmpty }
+
+        init(_ preset: CameraPreset, device: any CameraControlling, autos: AutoStates) {
+            self.preset = preset
+            let scope = preset.scope
+            var ae = autos.ae.1, wb = autos.wb.1, af = autos.af.1
+            if scope.contains(.exposure), autos.ae.0, let enabled = preset.autoExposureEnabled {
+                modes.append((.autoExposure, enabled))
+                ae = enabled
+            }
+            if scope.contains(.whiteBalance), autos.wb.0, let enabled = preset.whiteBalanceAutoEnabled {
+                modes.append((.autoWhiteBalance, enabled))
+                wb = enabled
+            }
+            if scope.contains(.focus), autos.af.0, let enabled = preset.focusAutoEnabled {
+                modes.append((.autoFocus, enabled))
+                af = enabled
+            }
+            for control in preset.includedControls {
+                guard let value = preset.values[control.rawValue], device.isSupported(control),
+                      !control.isManagedAutomatically(autoExposure: ae, autoWhiteBalance: wb, autoFocus: af)
+                else { continue }
+                values.append((control, value))
+            }
+        }
+    }
+
     private static func applyDirectPreset(
-        _ preset: CameraPreset,
-        cameraID: String,
+        _ plan: DirectPresetPlan,
+        camera: CameraInfo,
         device: any CameraControlling,
         persistence: SettingsPersistence
-    ) {
-        let scope = preset.scope
-        if scope.contains(.exposure), let mode = preset.autoExposureEnabled {
-            try? device.setAutoExposure(enabled: mode)
-        }
-        if scope.contains(.whiteBalance), let mode = preset.whiteBalanceAutoEnabled {
-            try? device.setWhiteBalanceAuto(mode)
-        }
-        if scope.contains(.focus), let mode = preset.focusAutoEnabled {
-            try? device.setFocusAuto(mode)
-        }
-        for control in preset.includedControls {
-            guard let desired = preset.values[control.rawValue] else { continue }
-            let target: Int
-            if let range = try? device.getRange(for: control) {
-                target = range.normalized(desired)
-            } else {
-                target = desired
+    ) -> AutomationResponse {
+        var errors: [String] = []
+        var blocked: Set<UVCControl> = []
+        for (mode, enabled) in plan.modes {
+            do {
+                try device.setAutoMode(mode, enabled: enabled)
+            } catch {
+                errors.append("\(mode.displayName): \(error.localizedDescription)")
+                blocked.formUnion(mode.managedControls)
             }
-            try? device.setValue(target, for: control)
-            let actual = (try? device.getValue(for: control)) ?? target
-            persistence.save(value: actual, for: control, cameraID: cameraID)
         }
+        for (control, desired) in plan.values where !blocked.contains(control) {
+            do {
+                let range = try device.getRange(for: control)
+                _ = try device.writeAndReadBack(range.normalized(desired), for: control,
+                                                cameraID: camera.id, persistence: persistence)
+            } catch {
+                errors.append("\(control.displayName): \(error.localizedDescription)")
+            }
+        }
+        if !errors.isEmpty {
+            return .failure(errors.joined(separator: "\n"), code: "hardware_error")
+        }
+        persistence.saveDirectPresetID(plan.preset.id, cameraID: camera.id)
+        return .success(
+            "Applied preset \"\(plan.preset.name)\" on \"\(camera.name)\".",
+            payload: .preset(summarizePreset(plan.preset, isActive: true))
+        )
     }
 
     private static func summarizePreset(_ preset: CameraPreset, isActive: Bool = false) -> AutomationPresetSummary {
