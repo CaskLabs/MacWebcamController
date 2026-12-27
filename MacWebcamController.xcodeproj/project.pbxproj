@@ -50,6 +50,7 @@
 		A100000059 /* WidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000059 /* WidgetSnapshotStore.swift */; };
 		A100000060 /* ShortcutRecorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000060 /* ShortcutRecorderView.swift */; };
 		A100000061 /* AutomationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000061 /* AutomationSettingsView.swift */; };
+		A100000062 /* AutoLockHardware.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000062 /* AutoLockHardware.swift */; };
 		A100000070 /* mwc in Embed CLI Tool */ = {isa = PBXBuildFile; fileRef = B300000001 /* mwc */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		A100000071 /* MacWebcamWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B400000001 /* MacWebcamWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A200000001 /* UVCDescriptorParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000001 /* UVCDescriptorParserTests.swift */; };
@@ -68,6 +69,8 @@
 		A200000015 /* GlobalShortcutsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000015 /* GlobalShortcutsTests.swift */; };
 		A200000016 /* IntegrationPackExporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000016 /* IntegrationPackExporterTests.swift */; };
 		A200000017 /* AppIntentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000017 /* AppIntentsTests.swift */; };
+		A200000019 /* DirectUVCExecutorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B200000019 /* DirectUVCExecutorTests.swift */; };
+		A200000018 /* DirectUVCExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B300000003 /* DirectUVCExecutor.swift */; };
 		A300000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = B300000002 /* main.swift */; };
 		A300000002 /* DirectUVCExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B300000003 /* DirectUVCExecutor.swift */; };
 		A300000003 /* AutomationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000051 /* AutomationModels.swift */; };
@@ -85,6 +88,7 @@
 		A300000015 /* CameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000007 /* CameraManager.swift */; };
 		A300000016 /* UVCControlProber.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000023 /* UVCControlProber.swift */; };
 		A300000017 /* ControlState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000010 /* ControlState.swift */; };
+		A300000018 /* AutoLockHardware.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000062 /* AutoLockHardware.swift */; };
 		A300000020 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B100000012 /* AVFoundation.framework */; };
 		A300000021 /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B100000013 /* IOKit.framework */; };
 		A300000022 /* IOUSBHost.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B100000021 /* IOUSBHost.framework */; };
@@ -178,6 +182,7 @@
 		B100000029 /* DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
 		B100000030 /* AppTextSize.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTextSize.swift; sourceTree = "<group>"; };
 		B100000051 /* AutomationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationModels.swift; sourceTree = "<group>"; };
+		B100000062 /* AutoLockHardware.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoLockHardware.swift; sourceTree = "<group>"; };
 		B100000052 /* CLICommandParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLICommandParser.swift; sourceTree = "<group>"; };
 		B100000053 /* AutomationIPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationIPC.swift; sourceTree = "<group>"; };
 		B100000054 /* CameraAutomationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraAutomationService.swift; sourceTree = "<group>"; };
@@ -205,6 +210,7 @@
 		B200000015 /* GlobalShortcutsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalShortcutsTests.swift; sourceTree = "<group>"; };
 		B200000016 /* IntegrationPackExporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntegrationPackExporterTests.swift; sourceTree = "<group>"; };
 		B200000017 /* AppIntentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIntentsTests.swift; sourceTree = "<group>"; };
+		B200000019 /* DirectUVCExecutorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectUVCExecutorTests.swift; sourceTree = "<group>"; };
 		B300000001 /* mwc */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = mwc; sourceTree = BUILT_PRODUCTS_DIR; };
 		B300000002 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		B300000003 /* DirectUVCExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectUVCExecutor.swift; sourceTree = "<group>"; };
@@ -305,6 +311,7 @@
 			isa = PBXGroup;
 			children = (
 				B100000051 /* AutomationModels.swift */,
+				B100000062 /* AutoLockHardware.swift */,
 				B100000052 /* CLICommandParser.swift */,
 				B100000053 /* AutomationIPC.swift */,
 				B100000054 /* CameraAutomationService.swift */,
@@ -409,6 +416,7 @@
 				B200000015 /* GlobalShortcutsTests.swift */,
 				B200000016 /* IntegrationPackExporterTests.swift */,
 				B200000017 /* AppIntentsTests.swift */,
+				B200000019 /* DirectUVCExecutorTests.swift */,
 			);
 			path = MacWebcamControllerTests;
 			sourceTree = "<group>";
@@ -622,6 +630,7 @@
 				A100000059 /* WidgetSnapshotStore.swift in Sources */,
 				A100000060 /* ShortcutRecorderView.swift in Sources */,
 				A100000061 /* AutomationSettingsView.swift in Sources */,
+				A100000062 /* AutoLockHardware.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -645,6 +654,8 @@
 				A200000015 /* GlobalShortcutsTests.swift in Sources */,
 				A200000016 /* IntegrationPackExporterTests.swift in Sources */,
 				A200000017 /* AppIntentsTests.swift in Sources */,
+				A200000019 /* DirectUVCExecutorTests.swift in Sources */,
+				A200000018 /* DirectUVCExecutor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -669,6 +680,7 @@
 				A300000015 /* CameraManager.swift in Sources */,
 				A300000016 /* UVCControlProber.swift in Sources */,
 				A300000017 /* ControlState.swift in Sources */,
+				A300000018 /* AutoLockHardware.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -819,6 +831,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MWC_TESTS";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
@@ -834,6 +847,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MWC_TESTS";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;

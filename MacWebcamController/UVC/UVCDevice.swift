@@ -69,6 +69,7 @@ enum UVCDeviceError: Error, LocalizedError {
     case stall
     case invalidResponseLength(expected: Int, actual: Int)
     case invalidRange(UVCControl)
+    case unexpectedValue(expected: Int, actual: Int)
 
     var errorDescription: String? {
         switch self {
@@ -80,6 +81,8 @@ enum UVCDeviceError: Error, LocalizedError {
         case .stall:                       "Camera rejected the control request (STALL)."
         case .invalidResponseLength(let expected, let actual):
             "Incomplete USB response: expected \(expected) bytes, received \(actual)."
+        case .unexpectedValue(let expected, let actual):
+            "Camera returned \(actual) after setting \(expected)."
         case .invalidRange(let control):
             "Invalid range reported for \(control.displayName)."
         }

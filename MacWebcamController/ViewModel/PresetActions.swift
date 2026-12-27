@@ -80,16 +80,7 @@ extension CameraViewModel {
         let candidates = presets.filter { preset in
             (!favoritesOnly || preset.favorite == true) && canApply(preset)
         }
-        guard !candidates.isEmpty else { return nil }
-        let target: CameraPreset
-        if let activeID = activePresetID,
-           let currentIndex = candidates.firstIndex(where: { $0.id == activeID }) {
-            let offset = reverse ? -1 : 1
-            let nextIndex = (currentIndex + offset + candidates.count) % candidates.count
-            target = candidates[nextIndex]
-        } else {
-            target = reverse ? candidates[candidates.count - 1] : candidates[0]
-        }
+        guard let target = CameraPreset.next(in: candidates, after: activePresetID, reverse: reverse) else { return nil }
         applyPreset(target)
         return target
     }

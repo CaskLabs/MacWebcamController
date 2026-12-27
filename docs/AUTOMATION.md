@@ -96,6 +96,10 @@ sudo ln -sf /Applications/MacWebcamController.app/Contents/MacOS/mwc /usr/local/
 - When **MacWebcamController.app** is running, `mwc` talks to it over a user-private local Unix domain socket (`AF_UNIX`, permissions `0600`) so the GUI, active preset badge, undo history, and widget stay instantly in sync.
 - When the app is not running (or when `--direct` is passed), `mwc` automatically falls back to direct USB UVC communication using the app's shared preferences domain (`com.macwebcamcontroller.app`).
 
+In direct mode, `preset cycle` remembers the last successfully applied or saved preset separately for each camera across CLI invocations. It wraps in either direction and skips presets with no applicable settings. If the last preset is missing or outside the current filter, cycling starts with the first match, or the last match with `--previous`. The running app uses its own active preset.
+
+Hardware failures return exit status 1. Use `--json` to inspect `errorCode` and `message`. When only some changes succeed, those changes remain on the camera. A failed direct preset application leaves the cycle position unchanged. Auto Adjust & Lock reports partial failures with `auto_lock_failed` and includes confirmed values and errors in `payload.autoLock` when available.
+
 ### Examples
 ```bash
 mwc cameras list
@@ -114,6 +118,7 @@ mwc preset list
 mwc preset apply "Meeting"
 mwc preset save "Studio"
 mwc preset cycle --favorites
+mwc preset cycle --direct --favorites --previous
 mwc reset
 mwc reset brightness
 mwc undo

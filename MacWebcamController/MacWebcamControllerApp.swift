@@ -361,7 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func quickAutoLock() {
         Task { @MainActor in
-            _ = await viewModel.autoLock()
+            await viewModel.performAutoLock()
         }
     }
 

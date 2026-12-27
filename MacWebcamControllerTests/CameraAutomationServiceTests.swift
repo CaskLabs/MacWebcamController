@@ -155,6 +155,63 @@ final class CameraAutomationServiceTests: XCTestCase, @unchecked Sendable {
     }
 
     @MainActor
+    func testCommandReportsOnlyItsOwnHardwareFailures() async throws {
+        let suite = "CommandFailures.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        let device = AutomationMockDevice(brightness: 20)
+        let camera = CameraInfo(id: "cam", name: "Cam", modelID: "", locationID: 1, vendorID: 1, productID: 1, uvcDevice: device)
+        let service = CameraAutomationService(viewModel: model, camerasProvider: { [camera] }, defaults: defaults)
+        _ = await service.execute(.selectCamera(query: "Cam"))
+        model.presets = [CameraPreset(name: "Desk", values: ["brightness": 70])]
+        device.failedWrite = .brightness
+        let apply = await service.execute(.applyPreset(query: "Desk", camera: nil))
+        XCTAssertEqual(apply.errorCode, "hardware_error")
+        XCTAssertTrue(apply.message.contains("Brightness"))
+        let cycle = await service.execute(.cyclePreset(favoritesOnly: false, reverse: false, camera: nil))
+        XCTAssertEqual(cycle.errorCode, "hardware_error")
+        let reset = await service.execute(.resetAll(camera: nil))
+        XCTAssertEqual(reset.errorCode, "hardware_error")
+        device.failedWrite = nil
+        let retry = await service.execute(.applyPreset(query: "Desk", camera: nil))
+        XCTAssertTrue(retry.ok, retry.message)
+        device.failExposureModeChange = true
+        let mode = await service.execute(.setAutoMode(modes: ["exposure"], action: .on, camera: nil))
+        XCTAssertEqual(mode.errorCode, "hardware_error")
+    }
+
+    @MainActor
+    func testAutoLockShowsPartialFailureAndClearsItAfterRetry() async throws {
+        let suite = "AutoLockFailure.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        let missing = await model.performAutoLock(settleMilliseconds: 0)
+        XCTAssertFalse(missing.ok)
+        XCTAssertEqual(model.errorMessage, missing.message)
+
+        let device = AutomationMockDevice(whiteBalance: 4500, autoWhiteBalance: false)
+        let camera = CameraInfo(id: "cam", name: "Cam", modelID: "", locationID: 1, vendorID: 1, productID: 1, uvcDevice: device)
+        let service = CameraAutomationService(viewModel: model, camerasProvider: { [camera] }, defaults: defaults)
+        _ = await service.execute(.selectCamera(query: "Cam"))
+        device.failedWrite = .exposureAbsolute
+        let result = await service.execute(.autoLock(modes: nil, settleMilliseconds: 0, camera: nil))
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(result.errorCode, "auto_lock_failed")
+        XCTAssertEqual(model.errorMessage, result.message)
+        XCTAssertTrue(result.message.contains(UVCControl.exposureAbsolute.displayName))
+        XCTAssertFalse(model.autoExposureEnabled)
+        guard case .autoLock(let summary) = result.payload else { return XCTFail("Missing partial results") }
+        XCTAssertEqual(summary.lockedModes.map(\.mode), ["white-balance"])
+        XCTAssertEqual(summary.errors.count, 1)
+        device.failedWrite = nil
+        let retry = await model.performAutoLock(settleMilliseconds: 0)
+        XCTAssertTrue(retry.ok)
+        XCTAssertNil(model.errorMessage)
+    }
+
+    @MainActor
     func testPresetSaveApplyCycleAndURLRouterToggle() async throws {
         let suite = "PresetAuto.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -223,6 +280,11 @@ final class AutomationMockDevice: CameraControlling, @unchecked Sendable {
     let isWhiteBalanceAutoSupported: Bool
     let isFocusAutoSupported: Bool
 
+    var failedWrite: UVCControl?
+    var ignoredWrite: UVCControl?
+    var failExposureModeChange = false
+    var failReadAfterWrite: UVCControl?
+    private var failedRead: UVCControl?
     var settledExposureWhenAutoEnabled: Int?
     var settledWhiteBalanceWhenAutoEnabled: Int?
 
@@ -286,14 +348,16 @@ final class AutomationMockDevice: CameraControlling, @unchecked Sendable {
 
     func getValue(for control: UVCControl, request: UVCRequest) throws -> Int {
         try lock.withLock {
-            guard let val = values[control] else { throw MockError.unsupported }
+            guard control != failedRead, let val = values[control] else { throw MockError.unsupported }
             return val
         }
     }
 
     func setValue(_ value: Int, for control: UVCControl) throws {
         try lock.withLock {
-            guard values[control] != nil else { throw MockError.unsupported }
+            guard control != failedWrite, values[control] != nil else { throw MockError.unsupported }
+            if control == ignoredWrite { return }
+            if control == failReadAfterWrite { failedRead = control }
             values[control] = value
         }
     }
@@ -314,6 +378,7 @@ final class AutomationMockDevice: CameraControlling, @unchecked Sendable {
     }
 
     func setAutoExposure(enabled: Bool) throws {
+        if failExposureModeChange { throw MockError.unsupported }
         lock.withLock {
             aeEnabled = enabled
             if enabled, let settled = settledExposureWhenAutoEnabled {
