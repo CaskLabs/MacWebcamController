@@ -1,0 +1,92 @@
+name: Update Homebrew tap
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      HOMEBREW_APP_PRIVATE_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release to retry (vX.Y.Z)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  tap:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag }}
+      TAP: CaskLabs/tap
+      CASK: Casks/macwebcamcontroller.rb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the published files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
+          archive="MacWebcamController-${TAG#v}.zip"
+          gh release download "$TAG" --pattern "$archive" --pattern "$archive.sha256" --dir dist
+
+      - name: Get a token scoped to the tap
+        id: tap-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.HOMEBREW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          owner: CaskLabs
+          repositories: tap
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: CaskLabs/tap
+          ref: main
+          path: tap
+          token: ${{ steps.tap-token.outputs.token }}
+
+      - name: Propose the checksum and version change
+        env:
+          GH_TOKEN: ${{ steps.tap-token.outputs.token }}
+        run: |
+          python3 scripts/update-cask.py "tap/$CASK" "dist/MacWebcamController-${TAG#v}.zip"
+          cd tap
+          if git diff --quiet -- "$CASK"; then
+            echo "Tap already contains $TAG"
+            exit 0
+          fi
+          branch="macwebcamcontroller-$TAG"
+          title="Update MacWebcamController to $TAG"
+          if git ls-remote --exit-code origin "refs/heads/$branch"; then
+            git fetch origin "refs/heads/$branch"
+            git diff --exit-code FETCH_HEAD -- "$CASK"
+          else
+            git switch -c "$branch"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- "$CASK"
+            git commit -m "$title"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          existing=$(gh pr list --repo "$TAP" --head "$branch" --base main --json url --jq '.[].url')
+          if [[ -n "$existing" ]]; then
+            echo "$existing"
+          else
+            gh pr create --repo "$TAP" --head "$branch" --base main --title "$title" \
+              --body "Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          fi

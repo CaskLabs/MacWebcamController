@@ -45,14 +45,9 @@ A lightweight macOS menu bar app for controlling the image settings exposed by U
 Download the latest version from the [GitHub Releases page](https://github.com/CaskLabs/MacWebcamController/releases), move MacWebcamController.app to your Applications folder, and open it.
 
 >[!NOTE]
-> Current builds are unsigned and not notarized.
-> If macOS blocks the app, allow it under System Settings → Privacy & Security → Open Anyway.
->
-> Alternatively:
->
-> ```bash
-> xattr -dr com.apple.quarantine /Applications/MacWebcamController.app
-> ```
+> Releases use ad-hoc signatures without an Apple Developer ID or notarization.
+> macOS may block the first launch. If you trust the download, follow
+> [Apple’s Open Anyway instructions](https://support.apple.com/en-us/102445).
 
 ### Homebrew
 ```bash
@@ -190,6 +185,13 @@ restore failures and hardware readback, plus range, migration, matching, and nat
 slider keyboard/accessibility checks. Live preview and real USB cameras still need
 manual verification on macOS.
 
+### Release builds
+
+Run `scripts/ci.sh v0.6.0` on an Apple Silicon Mac to test and package an example
+release locally. The verified ZIP and SHA-256 file appear in `build/pipeline/dist/`.
+See the [release guide](docs/RELEASING.md) for GitHub Actions, version tags and
+optional Homebrew updates.
+
 ---
 
 ## Supported UVC Controls
@@ -218,7 +220,7 @@ Auto exposure, auto white balance and auto focus toggles are shown only when the
 - Camera frames are only used for the local live view. The app does not record or transmit video.
 - Camera settings and presets are stored locally by default. Export and optional sync write a preset file to the location you choose. This file contains names and settings and excludes camera IDs and video frames.
 - The app contains no analytics, accounts, network services, or external runtime dependencies.
-- The current build of this app are not signed, notarized or made for general distribution.
+- Ad-hoc signatures protect bundle integrity. They do not authenticate the developer.
 
 ---
 
@@ -232,7 +234,7 @@ Auto exposure, auto white balance and auto focus toggles are shown only when the
 
 ## Roadmap
 
-- [ ] Improved release pipeline
+- [x] [Automated release builds and checksums](docs/RELEASING.md)
 - [ ] Explicit permission, preview, USB-error, and no-UVC states
 - [x] Serial-backed physical-camera identity across USB ports and app restarts
 - [ ] Explicit user-assisted reassociation for cameras without serial numbers
