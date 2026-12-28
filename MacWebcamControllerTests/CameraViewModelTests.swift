@@ -164,7 +164,7 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
         let panel = NSHostingView(rootView: VStack {
             PresetsSection()
             QuickPresets()
-            UndoCameraButton()
+            CameraHistoryButtons()
         }.environment(model).appTextSize(textSize).frame(width: 320))
         XCTAssertGreaterThan(panel.fittingSize.height, 60)
         let settings = NSHostingView(
@@ -173,6 +173,85 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
         XCTAssertGreaterThan(settings.fittingSize.height, 300)
         let editor = NSHostingView(rootView: PresetEditor(draft: preset).environment(model).appTextSize(textSize))
         XCTAssertGreaterThan(editor.fittingSize.height, 300)
+    }
+
+    func testQuickControlPreferencesRoundTripAndFilterByDevice() throws {
+        var layout = QuickControls()
+        XCTAssertEqual(layout.order, [.brightness, .contrast, .whiteBalanceTemperature, .exposureAbsolute, .focusAbsolute])
+        layout.remove(.contrast)
+        layout.add(.gain)
+        layout.add(.gain)
+        layout.move(.gain, to: 0)
+        XCTAssertEqual(layout.visible(on: [.brightness, .contrast, .gain]), [.gain, .brightness])
+        XCTAssertTrue(layout.available.contains(.contrast))
+        XCTAssertEqual(QuickControls(rawValue: layout.rawValue), layout)
+        XCTAssertEqual(QuickControls(rawValue: "brightness,unknown,brightness")?.order, [.brightness])
+        XCTAssertNil(QuickControls(rawValue: "unknown"))
+        for control in layout.order { layout.remove(control) }
+        XCTAssertEqual(QuickControls(rawValue: layout.rawValue)?.order, [])
+    }
+
+    @MainActor
+    func testHistoryGroupsSliderEditsRestoresPresetsAndInvalidatesRedo() async throws {
+        let suite = "History.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        let device = TestCameraDevice()
+        await load(model, device: device)
+        let desk = CameraPreset(name: "Desk", values: ["brightness": 23])
+        model.savePreset(desk, capture: false)
+        model.setValue(13, for: .brightness)
+        model.setValue(18, for: .brightness)
+        model.applyPreset(desk)
+        model.resetToDefaults()
+        model.resetToDefaults()
+        model.undoCameraChange()
+        XCTAssertEqual(model.controls[.brightness]?.currentValue, 23)
+        XCTAssertEqual(model.activePresetID, desk.id)
+        model.undoCameraChange()
+        XCTAssertEqual(model.controls[.brightness]?.currentValue, 18)
+        XCTAssertNil(model.activePresetID)
+        model.undoCameraChange()
+        XCTAssertEqual(model.controls[.brightness]?.currentValue, 8)
+        XCTAssertFalse(model.canUndo)
+        XCTAssertTrue(model.canRedo)
+        model.redoCameraChange()
+        model.redoCameraChange()
+        await model.drainIOQueue()
+        XCTAssertEqual(device.writes.last, 23)
+        XCTAssertEqual(model.activePresetID, desk.id)
+        XCTAssertTrue(model.canRedo)
+        model.setValue(13, for: .brightness)
+        XCTAssertFalse(model.canRedo)
+        model.undoCameraChange()
+        model.selectCamera(nil)
+        XCTAssertFalse(model.canUndo)
+        XCTAssertFalse(model.canRedo)
+    }
+
+    @MainActor
+    func testHistoryLimitAndKeyboardShortcuts() async throws {
+        let suite = "History.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        await load(model, device: TestCameraDevice())
+        for i in 0..<(CameraHistory.limit + 5) {
+            model.applyPreset(CameraPreset(name: "Preset", values: ["brightness": i.isMultiple(of: 2) ? 13 : 18]))
+        }
+        func pressZ(_ flags: NSEvent.ModifierFlags) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: "z", charactersIgnoringModifiers: "z",
+                isARepeat: false, keyCode: 6))
+            return AppShortcuts.handleHistory(event, model: model)
+        }
+        XCTAssertFalse(try pressZ([.command, .option]))
+        for _ in 0..<CameraHistory.limit { XCTAssertTrue(try pressZ(.command)) }
+        XCTAssertFalse(try pressZ(.command))
+        for _ in 0..<CameraHistory.limit { XCTAssertTrue(try pressZ([.command, .shift])) }
+        XCTAssertFalse(try pressZ([.command, .shift]))
+        await model.drainIOQueue()
     }
 
     @MainActor
@@ -221,7 +300,8 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(persistence.loadPresets(cameraID: "camera").map(\.id), [copy.id, edited.id])
         model.selectCamera(nil)
         XCTAssertNil(model.activePreset)
-        XCTAssertNil(model.undoSnapshot)
+        XCTAssertFalse(model.canUndo)
+        XCTAssertFalse(model.canRedo)
     }
 
     @MainActor

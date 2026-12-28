@@ -62,7 +62,7 @@ struct AutomationSettingsView: View {
     private var shortcutsSection: some View {
         Section("Apple Shortcuts (App Intents)") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("MacWebcamController exposes native actions to macOS Shortcuts and Spotlight, including Apply Preset, Cycle Preset, Set/Adjust/Get Control, Auto Modes, Auto Adjust & Lock, Reset, Undo, and Camera Selection.")
+                Text("MacWebcamController exposes native actions to macOS Shortcuts and Spotlight, including Apply Preset, Cycle Preset, Set/Adjust/Get Control, Auto Modes, Auto Adjust & Lock, Reset, Undo, Redo, and Camera Selection.")
                     .foregroundStyle(.secondary)
                 HStack {
                     Button("Open Shortcuts App", systemImage: "square.stack.3d.up") {

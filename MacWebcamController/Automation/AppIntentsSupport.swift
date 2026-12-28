@@ -583,6 +583,23 @@ struct UndoCameraChangeIntent: AppIntent, Sendable {
     }
 }
 
+struct RedoCameraChangeIntent: AppIntent, Sendable {
+    static let title: LocalizedStringResource = "Redo Last Camera Change"
+    static let description = IntentDescription("Reapplies the last camera change you undid.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Camera")
+    var camera: CameraAppEntity?
+
+    init() {}
+    init(camera: CameraAppEntity? = nil) { self.camera = camera }
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let response = try await AutomationIntentRuntime.run(.redo(camera: camera?.id))
+        return .result(dialog: IntentDialog(stringLiteral: response.message))
+    }
+}
+
 struct OpenAppWindowIntent: AppIntent, Sendable {
     static let title: LocalizedStringResource = "Open MacWebcamController Window"
     static let description = IntentDescription("Opens the full camera controls, settings, diagnostics, or automation view.")

@@ -20,7 +20,7 @@ A lightweight macOS menu bar app for controlling the image settings exposed by U
 - 🖥️ **Menu bar mode** and 🪟 **Standalone window mode**
 - 🎥 **Live camera preview** in the full window and, optionally, directly in the menu bar popover
 - 🤖 **Auto exposure, auto white balance & auto focus toggles**
-- 💾 **Full and partial camera presets**, menu bar favorites, global shortcuts, one-step undo and optional file sync
+- 💾 **Full and partial camera presets**, menu bar favorites, global shortcuts, multi-step undo/redo and optional file sync
 - ⚡ **macOS Integration & Automation** — native Apple Shortcuts (App Intents), customizable global keyboard shortcuts, rich menu bar quick actions, `macwebcamcontroller://` URL scheme, bundled `mwc` CLI with local IPC + direct USB fallback, Stream Deck & Raycast integration packs, Auto Adjust & Lock, and an optional macOS Presets Widget
 - 🩺 **Camera Diagnostics & Compatibility Center** — inspect manufacturer/model, USB VID/PID, UVC capabilities, ranges, live hardware values, video formats, USB status, permissions, and failed requests, and export sanitized reports for GitHub Issues
 - 🔄 **Per-camera settings persistence**, including automatic restore after reconnecting or changing USB ports
@@ -73,9 +73,11 @@ No additional configuration is needed — the app has the sandbox disabled to al
 
 ## Usage
 
-- **Menu bar icon (left-click)** — opens the compact popover with a camera picker, favorite presets, Auto Adjust & Lock, undo, reset, and quick sliders for brightness, contrast, white balance, exposure and focus. Only supported quick controls are shown.
-- **Menu bar icon (right-click)** — opens the Quick Actions menu with camera switching, favorite & full preset lists, Auto Adjust & Lock, auto-mode toggles, undo, reset, "Open Full Controls", "Automation & Integrations…", "Camera Diagnostics…", "Settings…", and "Quit"
-- **Auto toggles** — Auto Exposure toggle appears above the exposure slider in both the popover and the full window; Auto White Balance and Auto Focus work the same way
+- **Menu bar icon (left-click)** — opens the compact popover with a camera picker, favorite presets, Auto Adjust & Lock, undo, redo, reset and customizable quick controls. The default sliders are brightness, contrast, white balance, exposure and focus.
+- **Menu bar icon (right-click)** — opens the Quick Actions menu with camera switching, favorite & full preset lists, Auto Adjust & Lock, auto-mode toggles, undo, redo, reset, "Open Full Controls", "Automation & Integrations…", "Camera Diagnostics…", "Settings…", and "Quit"
+- **Menu bar controls** — in **Settings → Menu Bar Controls**, add or remove controls, drag the handles or use the arrows to reorder them. The layout is saved locally and shared across cameras. The popover only shows supported controls. Choose **Restore Defaults** to return to the original five.
+- **Numeric entry** — click the number above a slider in either view and type an integer. Press Return or move focus to apply it, or press Escape to cancel. Values snap to the nearest supported step within the camera's range. Invalid input restores the previous value.
+- **Auto toggles** — Auto Exposure appears above the exposure controls in the full window and alongside the first visible exposure, gain or backlight control in the popover. Auto White Balance and Auto Focus appear with their respective controls.
 - **Reset button** — the ↺ button in the menu bar and "Reset All" in the full window reset supported manual controls to their device defaults. Controls currently managed by an enabled auto mode are skipped, and the auto modes themselves are not changed.
 - **Full controls** — click "Open Full Controls" (or right-click the icon) to open the main window with all UVC controls organised in collapsible sections
 - **Menu bar preview** — enable "Show Camera Preview in Menu Bar" in Settings to add a 16:9 live preview to the compact popover
@@ -91,7 +93,7 @@ Click **+** in the main window to capture settings. Turn off **All supported con
 - Click a preset name to apply it or choose it from the menu bar. Star favorites for one-click access. A checkmark identifies the last preset applied or captured. **Modified** means its included settings differ from the current app values.
 - Drag the handle to reorder presets. The row menu also offers Move Up, Move Down, Edit, Duplicate, Update from Camera and Delete. Editing the name, icon or color preserves the saved values. Changing the capture groups or choosing **Update from Camera** captures fresh values.
 - Choose one default per camera with **Apply when camera is selected**. Assign **⌃⌥⌘1–9** for global access while the app runs with that camera selected. A warning triangle indicates an unavailable shortcut.
-- The undo arrow restores the previous camera settings after applying a preset, resetting controls or making a manual adjustment. It keeps one step per selection and groups rapid changes to the same slider.
+- Use the undo and redo arrows or press `⌘Z` and `⇧⌘Z` in the camera controls or popover. While editing text, these keys apply to the text field. The app keeps up to 30 camera changes in memory and groups rapid changes to the same slider. A new adjustment clears redo history. Changing cameras clears both stacks.
 
 ### Sharing presets
 
@@ -141,7 +143,7 @@ MacWebcamController/
 │   └── CameraInfo.swift           # Per-camera data model (name, manufacturer, IDs, USB status, UVCDevice)
 ├── ViewModel/
 │   ├── CameraViewModel.swift      # @Observable bridge between UVC hardware and SwiftUI (+ Auto-Lock)
-│   ├── PresetActions.swift        # Capture, apply, cycle, undo and library management
+│   ├── PresetActions.swift        # Capture, apply, cycle, undo/redo and library management
 │   └── ControlState.swift         # Per-control state: current, min, max, default, resolution
 ├── Views/
 │   ├── MenuBarView.swift          # Compact popover with quick controls & Auto-Lock
@@ -149,7 +151,7 @@ MacWebcamController/
 │   ├── DiagnosticsView.swift      # Camera Diagnostics & Compatibility Center window
 │   ├── AutomationSettingsView.swift # Global shortcuts, CLI installer, URL scheme, Raycast/Stream Deck & widget settings
 │   ├── ShortcutRecorderView.swift # Native macOS global shortcut recorder control
-│   ├── ControlSliderView.swift    # Reusable slider with immediate visual response
+│   ├── ControlSliderView.swift    # Reusable slider with editable numeric values
 │   ├── CameraPickerView.swift     # Camera selection dropdown
 │   ├── CameraPreviewView.swift    # Shared AVCaptureSession controller and preview view
 │   ├── PresetViews.swift          # Preset editor, library, automation links & menu bar favorites

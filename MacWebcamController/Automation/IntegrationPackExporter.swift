@@ -421,6 +421,11 @@ enum IntegrationPackExporter {
             fallbackURL: "macwebcamcontroller://undo"
         ))
         files.append(makeLauncher(
+            name: "redo-change.sh",
+            cliArgs: "redo",
+            fallbackURL: "macwebcamcontroller://redo"
+        ))
+        files.append(makeLauncher(
             name: "brightness-up.sh",
             cliArgs: "set brightness +10",
             fallbackURL: "macwebcamcontroller://control/set?control=brightness&delta=10"
@@ -511,6 +516,7 @@ enum IntegrationPackExporter {
         | Auto Adjust & Lock | `macwebcamcontroller://auto-lock` | `mwc auto-lock` |
         | Reset All Controls | `macwebcamcontroller://reset` | `mwc reset` |
         | Undo Last Change | `macwebcamcontroller://undo` | `mwc undo` |
+        | Redo Last Change | `macwebcamcontroller://redo` | `mwc redo` |
         | Toggle Auto Exposure | `macwebcamcontroller://auto?mode=exposure&state=toggle` | `mwc auto exposure toggle` |
         | Toggle Auto White Balance | `macwebcamcontroller://auto?mode=white-balance&state=toggle` | `mwc auto white-balance toggle` |
         | Toggle Auto Focus | `macwebcamcontroller://auto?mode=focus&state=toggle` | `mwc auto focus toggle` |

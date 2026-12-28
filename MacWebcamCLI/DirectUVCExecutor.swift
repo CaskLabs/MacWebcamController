@@ -326,6 +326,9 @@ enum DirectUVCExecutor {
                 return applyDirectPreset(plan, camera: camera, device: device, persistence: persistence)
             }
 
+        case .redo:
+            return .failure("Redo requires the running MacWebcamController app.", code: "app_not_running")
+
         case .undo:
             return .failure("Undo requires the running MacWebcamController app.", code: "app_not_running")
 

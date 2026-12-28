@@ -259,6 +259,8 @@ enum CLICommandParser {
                 command = .resetAll(camera: camera)
             }
 
+        case "redo":
+            command = .redo(camera: camera)
         case "undo":
             command = .undo(camera: camera)
 
@@ -301,7 +303,8 @@ enum CLICommandParser {
           preset save <name>                          Capture current settings as a preset
           preset cycle [--favorites] [--previous]     Cycle to the next/previous preset
           reset [<control>]                           Reset all supported controls (or one control) to defaults
-          undo                                        Undo the last camera change
+          undo                                        Undo the last camera change (app required)
+          redo                                        Reapply the last undone change (app required)
           open <controls|settings|diagnostics|popover|automation>
                                                       Open a MacWebcamController window
           status                                      Show app & camera status
