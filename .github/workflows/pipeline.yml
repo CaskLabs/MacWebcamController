@@ -1,0 +1,114 @@
+name: Build and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional version to rehearse (vX.Y.Z). Manual runs never publish.
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: github.ref_type != 'tag' || github.event_name != 'push' || github.event.created
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
+      commit: ${{ steps.package.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a release tag on main
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::Release commit must already be on main"
+            exit 1
+          }
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
+
+      - name: Test, package and verify
+        id: package
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || inputs.version }}
+        run: |
+          if [[ -n "$TAG" ]]; then
+            scripts/ci.sh "$TAG"
+          else
+            scripts/ci.sh
+          fi
+
+      - name: Upload XCTest results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Tests.xcresult
+          path: build/pipeline/Tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload verified distribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64
+          path: |
+            build/pipeline/dist/${{ steps.package.outputs.archive }}
+            build/pipeline/dist/${{ steps.package.outputs.archive }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-arm64
+          digest-mismatch: error
+      - name: Publish the tested ZIP and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          archive="MacWebcamController-${tag#v}.zip"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$COMMIT"
+          test "$(sha256sum "$archive")" = "$DIGEST  $archive"
+          test "$(cat "$archive.sha256")" = "$DIGEST  $archive"
+          gh release create "$tag" "$archive" "$archive.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "MacWebcamController $tag" \
+            --notes "For Apple Silicon on macOS 26 or newer. This build is ad-hoc signed and not notarized. See the [installation instructions](https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.md#installation)."
+
+  homebrew:
+    needs: publish
+    if: vars.HOMEBREW_APP_CLIENT_ID != ''
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      HOMEBREW_APP_PRIVATE_KEY: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}

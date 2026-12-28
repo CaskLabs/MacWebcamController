@@ -577,7 +577,7 @@ final class CameraAutomationService {
     // MARK: - DTO Builders
 
     private func buildStatusResponse() -> AutomationResponse {
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
         let cameras = currentCameras()
         let status = AutomationAppStatus(
             appVersion: version,
