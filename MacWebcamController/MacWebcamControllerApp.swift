@@ -80,6 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(windowClosed(_:)),
                                                name: NSWindow.willCloseNotification, object: nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification] {
+            workspace.addObserver(self, selector: #selector(reevaluateRules(_:)), name: name, object: nil)
+        }
         hotKeys.start(viewModel)
         globalActionHotKeys.start(store: globalShortcutStore) { [weak self] action in
             guard let self else { return }
@@ -95,7 +99,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func reevaluateRules(_ notification: Notification) {
+        viewModel.ruleEngine.evaluate()
+        if notification.name == NSWorkspace.didWakeNotification {
+            Task { await viewModel.ruleEngine.checkCamera() }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
         hotKeys.stop()
         globalActionHotKeys.stop()

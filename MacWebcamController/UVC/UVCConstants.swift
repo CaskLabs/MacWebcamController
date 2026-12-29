@@ -183,6 +183,11 @@ struct UVCControlRange: Sendable, Equatable, Codable {
         guard maximum > minimum else { throw UVCDeviceError.invalidRange(control) }
         // Optional metadata must not hide an otherwise usable control.
         let resolution = max(1, (try? value(.getResolution)) ?? 1)
+        if control.isFraming {
+            guard resolution <= maximum - minimum,
+                  currentValue.map({ (minimum...maximum).contains($0) }) ?? true
+            else { throw UVCDeviceError.invalidRange(control) }
+        }
         let defaultValue = (try? value(.getDefault)) ?? currentValue ?? (try? value(.getCurrent)) ?? minimum
         let range = UVCControlRange(minimum: minimum, maximum: maximum,
                                     resolution: resolution, defaultValue: defaultValue)

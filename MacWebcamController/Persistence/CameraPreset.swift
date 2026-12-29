@@ -36,7 +36,7 @@ enum PresetTint: String, Codable, CaseIterable {
 }
 
 enum PresetGroup: String, Codable, CaseIterable {
-    case brightness, contrast, saturation, sharpness, gamma, exposure, focus, whiteBalance, antiFlicker
+    case brightness, contrast, saturation, sharpness, gamma, exposure, focus, whiteBalance, antiFlicker, zoom, pan, tilt
 
     var controls: [UVCControl] {
         switch self {
@@ -47,6 +47,9 @@ enum PresetGroup: String, Codable, CaseIterable {
         case .gamma: [.gamma]
         case .exposure: [.exposureAbsolute, .gain, .backlightCompensation]
         case .focus: [.focusAbsolute]
+        case .zoom: [.zoomAbsolute]
+        case .pan: [.panAbsolute]
+        case .tilt: [.tiltAbsolute]
         case .whiteBalance: [.whiteBalanceTemperature]
         case .antiFlicker: [.powerlineFrequency]
         }

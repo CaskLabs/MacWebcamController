@@ -6,6 +6,17 @@ All automation surfaces share the same local automation engine — zero network 
 
 ---
 
+## App rules, schedules and Camera Watchdog
+
+Select a camera and save at least one preset. Press **⇧⌘A** to open Automation & Integrations.
+These settings are per camera and stay on this Mac when presets are exported or synced.
+
+- **Add App Rule…** pairs an installed application with a preset by bundle identifier. Bringing that app to the foreground triggers the rule, even when it is not using video. The app does not inspect calls or camera usage.
+- **Add Schedule…** pairs a preset with a local start time and one or more weekdays. Add another start time for a different preset later in the day. A weekday and start time can belong to only one rule.
+- The frontmost app takes priority. When it stops matching, the most recent enabled schedule for today resumes. If nothing matches, the current settings remain in place. The default preset is used on camera selection when no rule matches.
+- Rules run when the camera loads, on app activation, after wake and at roughly 15-second intervals while the controller runs. Manual edits persist until a different rule takes effect. Disabled rules and missing or incompatible presets are skipped.
+- **Camera Watchdog** is off by default. Enable it independently of rules to check the selected camera every 15 seconds and after wake, or use **Check Now**. It compares live USB values with the controller's current settings and verifies corrections by reading them back. It respects automatic exposure, focus and white balance. Disable it if you want another app to control the camera.
+
 ## 1. Apple Shortcuts (App Intents)
 
 MacWebcamController exposes native actions in the macOS **Shortcuts** app and **Spotlight**:
@@ -103,6 +114,12 @@ sudo ln -sf /Applications/MacWebcamController.app/Contents/MacOS/mwc /usr/local/
 In direct mode, `preset cycle` remembers the last successfully applied or saved preset separately for each camera across CLI invocations. It wraps in either direction and skips presets with no applicable settings. If the last preset is missing or outside the current filter, cycling starts with the first match, or the last match with `--previous`. The running app uses its own active preset.
 
 Hardware failures return exit status 1. Use `--json` to inspect `errorCode` and `message`. When only some changes succeed, those changes remain on the camera. A failed direct preset application leaves the cycle position unchanged. Auto Adjust & Lock reports partial failures with `auto_lock_failed` and includes confirmed values and errors in `payload.autoLock` when available.
+
+### Framing controls
+
+Run `mwc controls list` to see which of `zoom`, `pan` and `tilt` are available and their
+native ranges. On a compatible camera, `mwc set zoom 50%` selects the midpoint of
+the zoom range. `mwc set pan 0` changes the horizontal position while preserving tilt.
 
 ### Examples
 ```bash

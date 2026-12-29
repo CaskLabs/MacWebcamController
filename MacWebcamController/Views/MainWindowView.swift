@@ -119,6 +119,7 @@ struct MainWindowView: View {
                                     .brightness, .contrast, .saturation, .sharpness, .gamma
                                 ])
                                 ExposureSection()
+                                ControlSection(title: "Framing", controls: [.zoomAbsolute, .panAbsolute, .tiltAbsolute])
                                 FocusSection()
                                 WhiteBalanceSection()
                                 AntiFlickerSection()

@@ -324,7 +324,7 @@ enum CLICommandParser {
 
         CONTROLS:
           brightness, contrast, saturation, sharpness, gamma, white-balance (wb),
-          gain, backlight, anti-flicker, exposure, focus
+          gain, backlight, anti-flicker, exposure, focus, zoom, pan, tilt
 
         EXAMPLES:
           mwc cameras list

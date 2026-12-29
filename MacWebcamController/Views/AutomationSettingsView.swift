@@ -42,6 +42,7 @@ struct AutomationSettingsView: View {
             }
 
             Form {
+                CameraRulesSection().id(viewModel.selectedCameraID)
                 shortcutsSection
                 globalHotKeysSection
                 cliSection
