@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the same test and distribution artifacts locally and in GitHub Actions.
+# Test, package and verify a local macOS release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -46,11 +46,3 @@ shasum -a 256 "$archive" > "$archive.sha256"
 shasum -a 256 -c "$archive.sha256"
 mv "$archive" "$archive.sha256" "$out/dist/"
 echo "Verified $out/dist/$archive"
-
-if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    {
-        echo "archive=$archive"
-        awk '{print "digest=" $1}' "$out/dist/$archive.sha256"
-        git log -1 --format=commit=%H
-    } >> "$GITHUB_OUTPUT"
-fi

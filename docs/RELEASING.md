@@ -1,78 +1,55 @@
 # Releasing MacWebcamController
 
-[Build and release](../.github/workflows/pipeline.yml) runs on pull requests to
-`main`, pushes to `main`, new `v*` tags and manual runs. Only a new stable
-`vX.Y.Z` tag pointing to a commit on `main` can publish a GitHub Release.
+Build and verify releases locally on an Apple Silicon Mac with Xcode 26 or
+newer. The app, widget and embedded `mwc` executable use ad-hoc signatures.
+No Apple account or certificate is required. macOS may block the first launch
+of a download. See [Installation](../README.md#installation).
 
-The app, widget and embedded `mwc` executable use ad-hoc signatures.
-The workflow needs no Apple account, certificate, provisioning profile or
-notarization credentials. macOS may block the first launch of a download.
-See [Installation](../README.md#installation).
+## Test and package locally
 
-## Rehearse without publishing
-
-On Apple Silicon with Xcode 26 or newer, run the following from the repository root.
+Start from a clean checkout of the intended release commit on `main`.
+Choose an unused version in the form `vX.Y.Z`. The example uses `v0.6.1`.
 
 ```bash
-scripts/ci.sh v0.6.0
-cd build/pipeline/dist
-shasum -a 256 -c MacWebcamController-0.6.0.zip.sha256
+git status --short --branch
+git log -1 --oneline
+tag=v0.6.1
+scripts/ci.sh "$tag"
 ```
 
-Omit the tag to use the development defaults in [Version.xcconfig](../Version.xcconfig).
-A tag overrides the version for the app, widget and CLI. Its build number is
-the commit count from `git rev-list --count HEAD`. Use a full clone for matching counts.
+The script runs XCTest, builds for arm64, unpacks the ZIP and checks bundle
+IDs, versions, architecture, signatures and the CLI. It writes the verified
+archive and its SHA-256 file to `build/pipeline/dist/`. Test live preview and
+USB controls with a camera before publishing.
 
-For a hosted rehearsal, select **Actions → Build and release → Run workflow**
-and enter the optional version including the `v`. The workflow runs XCTest,
-builds the arm64 Release configuration and unpacks the resulting ZIP. It checks
-bundle IDs, versions, architecture, signatures and the CLI's `--version` and
-`--help` commands. Download `macos-arm64` within 14 days or the XCTest result
-bundle within 7 days. Verify live preview and USB controls with a camera before
-publishing.
+The version argument sets the app, widget and CLI version. The build number
+comes from `git rev-list --count HEAD`. Omit the argument for the development
+defaults in [Version.xcconfig](../Version.xcconfig).
 
-## Publish from main
+## Publish manually
 
-Merge the workflow and release changes first. Check that the intended commit
-passed CI. Choose an unused version and review the commit before pushing the tag.
-For example, to publish version 0.6.0 from the latest remote main branch, run
+Pushing a tag alone does not publish a release. After a successful build, use
+the same shell and commit to tag the source and upload the verified files
+with the GitHub CLI.
 
 ```bash
-git fetch origin main
-git log -1 --oneline origin/main
-git tag -a v0.6.0 origin/main -m "Release 0.6.0"
-git push origin refs/tags/v0.6.0
+archive="MacWebcamController-${tag#v}.zip"
+dist=build/pipeline/dist
+(cd "$dist" && shasum -a 256 -c "$archive.sha256") &&
+  git tag -a "$tag" -m "Release ${tag#v}" &&
+  git push origin "refs/tags/$tag" &&
+  gh release create "$tag" "$dist/$archive" "$dist/$archive.sha256" \
+    --verify-tag --generate-notes --title "MacWebcamController $tag" \
+    --notes "For Apple Silicon on macOS 26 or newer. This build is ad-hoc signed and not notarized."
 ```
 
-The publish job uses the built-in GitHub token with `contents: write`. It
-rechecks the tag's commit and the SHA-256 digest, then uploads the exact
-tested ZIP and its `.sha256` file with generated release notes. No additional
-secret is needed for GitHub Releases. Restrict creation of `v*` tags to
-maintainers in the repository rulesets. Use a new version for corrections.
+## Optional Homebrew update
 
-## Optional Homebrew pull request
-
-By default, the pipeline skips Homebrew. To enable the
-[tap workflow](../.github/workflows/homebrew.yml), install a
-[GitHub App](https://github.com/actions/create-github-app-token) on
-`CaskLabs/tap` with **Contents** and **Pull requests** set to read and write.
-In the **MacWebcamController** repository under **Settings → Secrets and variables
-→ Actions**, store the app's PEM private key as the secret
-`HOMEBREW_APP_PRIVATE_KEY`, then set the variable `HOMEBREW_APP_CLIENT_ID`
-to its client ID.
-
-After publication the workflow downloads the release files, verifies their
-checksum and proposes a version and SHA-256 update in `Casks/macwebcamcontroller.rb`.
-Review and merge the tap PR separately. If this step fails, the release remains
-available. Retry **Actions → Update Homebrew tap → Run workflow** on `main`
-with the published tag. A retry reuses an open PR and skips an identical cask.
-
-Without a GitHub App, you can prepare the same change in a clean local checkout
-of the tap at `../tap`. Run these commands from the MacWebcamController root
-using the files from the published release.
+With a clean checkout of `CaskLabs/tap` at `../tap`, download the published
+files and review the cask changes before opening a pull request in the tap.
 
 ```bash
-tag=v0.6.0
+tag=v0.6.1
 archive="MacWebcamController-${tag#v}.zip"
 assets=$(mktemp -d)
 gh release download "$tag" --pattern "$archive" --pattern "$archive.sha256" --dir "$assets"

@@ -187,10 +187,10 @@ manual verification on macOS.
 
 ### Release builds
 
-Run `scripts/ci.sh v0.6.0` on an Apple Silicon Mac to test and package an example
+Run `scripts/ci.sh v0.6.1` on an Apple Silicon Mac to test and package an example
 release locally. The verified ZIP and SHA-256 file appear in `build/pipeline/dist/`.
-See the [release guide](docs/RELEASING.md) for GitHub Actions, version tags and
-optional Homebrew updates.
+See the [release guide](docs/RELEASING.md) for manual publishing and optional
+Homebrew updates.
 
 ---
 
@@ -234,7 +234,7 @@ Auto exposure, auto white balance and auto focus toggles are shown only when the
 
 ## Roadmap
 
-- [x] [Automated release builds and checksums](docs/RELEASING.md)
+- [x] [Local release builds and checksums](docs/RELEASING.md)
 - [ ] Explicit permission, preview, USB-error, and no-UVC states
 - [x] Serial-backed physical-camera identity across USB ports and app restarts
 - [ ] Explicit user-assisted reassociation for cameras without serial numbers
