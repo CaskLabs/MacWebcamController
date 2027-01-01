@@ -51,6 +51,18 @@ struct SettingsPersistence: @unchecked Sendable {
         return result
     }
 
+    func loadRules(cameraID: String) -> CameraRules {
+        guard let data = defaults.data(forKey: "camera.\(cameraID).rules"),
+              let rules = try? JSONDecoder().decode(CameraRules.self, from: data) else { return CameraRules() }
+        return rules
+    }
+
+    func saveRules(_ rules: CameraRules, cameraID: String) {
+        if let data = try? JSONEncoder().encode(rules) {
+            defaults.set(data, forKey: "camera.\(cameraID).rules")
+        }
+    }
+
     func clearAll(cameraID: String) {
         let prefix = "camera.\(cameraID)."
         for control in UVCControl.allCases {
@@ -73,6 +85,10 @@ struct SettingsPersistence: @unchecked Sendable {
             save(value: value, for: control, cameraID: newCameraID)
         }
 
+        if defaults.object(forKey: "camera.\(newCameraID).rules") == nil,
+           let data = defaults.data(forKey: "camera.\(oldCameraID).rules") {
+            defaults.set(data, forKey: "camera.\(newCameraID).rules")
+        }
         if loadLink(cameraID: newCameraID) == nil, let link = loadLink(cameraID: oldCameraID) {
             saveLink(link, cameraID: newCameraID)
         }

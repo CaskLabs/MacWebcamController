@@ -4,6 +4,25 @@ import IOKit.usb
 import IOUSBHost
 
 enum UVCValueCodec {
+    // CT_PANTILT_ABSOLUTE is a single eight-byte payload. Read the other axis
+    // from the device before every write, including restores and CLI commands.
+    static func value(for control: UVCControl, in buffer: NSData) throws -> Int {
+        guard buffer.length == control.dataLength else {
+            throw UVCDeviceError.invalidResponseLength(expected: control.dataLength, actual: buffer.length)
+        }
+        let offset = control == .tiltAbsolute ? 4 : 0
+        return decode(bytes: buffer.bytes.advanced(by: offset),
+                      count: control.isPanTilt ? 4 : buffer.length, signed: control.isSigned)
+    }
+
+    static func set(_ value: Int, for control: UVCControl, in buffer: NSMutableData) throws {
+        guard buffer.length == control.dataLength else {
+            throw UVCDeviceError.invalidResponseLength(expected: control.dataLength, actual: buffer.length)
+        }
+        let offset = control == .tiltAbsolute ? 4 : 0
+        encode(value, into: buffer.mutableBytes.advanced(by: offset), length: control.isPanTilt ? 4 : buffer.length)
+    }
+
     static func decode(_ data: Data, signed: Bool) -> Int {
         data.withUnsafeBytes { rawBuffer in
             guard let base = rawBuffer.baseAddress else { return 0 }
@@ -116,6 +135,7 @@ protocol CameraControlling: AnyObject, Sendable {
     func isSupported(_ control: UVCControl) -> Bool
     func isAdvertisedInDescriptor(_ control: UVCControl) -> Bool
     func getRange(for control: UVCControl) throws -> UVCControlRange
+    func getRange(for control: UVCControl, currentValue: Int?) throws -> UVCControlRange
     func getValue(for control: UVCControl, request: UVCRequest) throws -> Int
     func setValue(_ value: Int, for control: UVCControl) throws
     func getInfo(for control: UVCControl) throws -> UVCInfoCapabilities
@@ -145,6 +165,13 @@ extension CameraControlling {
     func isAdvertisedInDescriptor(_ control: UVCControl) -> Bool {
         let mask = control.unitType == .processingUnit ? supportedPUControls : supportedCTControls
         return mask & (UInt32(1) << control.descriptorBitPosition) != 0
+    }
+
+    func canAdjust(_ control: UVCControl) -> Bool {
+        guard isSupported(control) else { return false }
+        guard control.isFraming else { return true }
+        guard cameraTerminalID != 0, let info = try? getInfo(for: control) else { return false }
+        return info.contains([.supportsGet, .supportsSet]) && !info.contains(.disabled)
     }
 
     func getValue(for control: UVCControl) throws -> Int {
@@ -327,7 +354,7 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
 
     func getValue(for control: UVCControl, request: UVCRequest = .getCurrent) throws -> Int {
         let buffer = try sendRequestBuffer(request, control: control)
-        return UVCValueCodec.decode(bytes: buffer.bytes, count: buffer.length, signed: control.isSigned)
+        return try UVCValueCodec.value(for: control, in: buffer)
     }
 
     func setValue(_ value: Int, for control: UVCControl) throws {
@@ -336,8 +363,10 @@ final class UVCDevice: CameraControlling, @unchecked Sendable {
         let wValue = UInt16(control.selector) << 8
         let wIndex = (UInt16(unitID) << 8) | UInt16(vcInterfaceNumber)
 
-        let mutableData = NSMutableData(length: length) ?? NSMutableData()
-        UVCValueCodec.encode(value, into: mutableData.mutableBytes, length: length)
+        let mutableData = control.isPanTilt
+            ? try sendRequestBuffer(.getCurrent, control: control)
+            : NSMutableData(length: length) ?? NSMutableData()
+        try UVCValueCodec.set(value, for: control, in: mutableData)
         do {
             try sendRaw(bmRequestType: UVCRequest.setCurrent.bmRequestType,
                         bRequest: UVCRequest.setCurrent.rawValue,

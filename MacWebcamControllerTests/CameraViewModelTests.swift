@@ -449,6 +449,157 @@ final class CameraViewModelTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(device.writes.isEmpty)
     }
 
+    func testSchedulesChooseLatestTodayAndRespectAppPriority() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let monday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 5)))
+        let morning = CameraRule(trigger: .schedule(weekdays: [2, 3], minute: 480), presetID: UUID())
+        let noon = CameraRule(trigger: .schedule(weekdays: [2], minute: 720), presetID: UUID())
+        let app = CameraRule(trigger: .application(bundleID: "test.call", name: "Call"), presetID: UUID())
+        let config = CameraRules(rules: [noon, morning, app])
+        func match(_ minutes: Int, appID: String? = nil) -> CameraRules.Match? {
+            config.match(appID: appID, now: monday.addingTimeInterval(Double(minutes * 60)), calendar: calendar,
+                         applicable: [morning.presetID, noon.presetID, app.presetID])
+        }
+        XCTAssertNil(match(479))
+        XCTAssertEqual(match(480)?.rule, morning)
+        XCTAssertEqual(match(720)?.rule, noon)
+        XCTAssertEqual(match(750, appID: "test.call")?.rule, app)
+        XCTAssertEqual(match(750, appID: "other")?.rule, noon)
+        XCTAssertEqual(match(1440 + 750)?.rule, morning)
+        XCTAssertNotEqual(match(480), match(1440 + 480))
+        XCTAssertNil(match(2880 + 750))
+        XCTAssertTrue(morning.trigger.overlaps(.schedule(weekdays: [3, 4], minute: 480)))
+        XCTAssertFalse(morning.trigger.overlaps(.schedule(weekdays: [4], minute: 480)))
+        XCTAssertTrue(app.trigger.overlaps(.application(bundleID: "test.call", name: "Renamed")))
+        XCTAssertNil(config.match(appID: "test.call", now: monday, calendar: calendar, applicable: []))
+    }
+
+    @MainActor
+    func testRuleTransitionsPreserveManualEditsAndAreLocalToCamera() async throws {
+        let suite = "Rules.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let storage = SettingsPersistence(defaults: defaults)
+        let model = CameraViewModel(persistence: storage)
+        let device = TestCameraDevice()
+        await load(model, device: device)
+        let day = CameraPreset(name: "Day", values: ["brightness": 13])
+        let call = CameraPreset(name: "Call", values: ["brightness": 18])
+        model.savePreset(day, capture: false)
+        model.savePreset(call, capture: false)
+        let schedule = CameraRule(trigger: .schedule(weekdays: Set(1...7), minute: 0), presetID: day.id)
+        let app = CameraRule(trigger: .application(bundleID: "test.call", name: "Call"), presetID: call.id)
+        let config = CameraRules(rules: [schedule, app])
+        model.ruleEngine.update(config)
+        XCTAssertEqual(model.activePresetID, day.id)
+        model.ruleEngine.evaluate(appID: "test.call", now: Date())
+        XCTAssertEqual(model.activePresetID, call.id)
+        model.setValue(23, for: .brightness)
+        model.ruleEngine.evaluate(appID: "test.call", now: Date())
+        XCTAssertEqual(model.controls[.brightness]?.currentValue, 23)
+        model.ruleEngine.evaluate(appID: "other", now: Date())
+        await model.drainIOQueue()
+        XCTAssertEqual(device.writes.last, 13)
+        model.selectCamera(nil)
+        XCTAssertNil(model.ruleEngine.current)
+        XCTAssertEqual(model.ruleEngine.settings, CameraRules())
+        XCTAssertEqual(storage.loadRules(cameraID: "camera"), config)
+        XCTAssertEqual(storage.loadRules(cameraID: "other"), CameraRules())
+        storage.migrateCameraData(from: "camera", to: "other")
+        XCTAssertEqual(storage.loadRules(cameraID: "other"), config)
+        await load(model, device: device)
+        XCTAssertEqual(model.activePresetID, day.id)
+        var disabled = config
+        disabled.rules[1].enabled = false
+        model.ruleEngine.update(disabled)
+        model.ruleEngine.evaluate(appID: "test.call", now: Date())
+        XCTAssertEqual(model.activePresetID, day.id)
+    }
+
+    @MainActor
+    func testWatchdogRepairsDriftWithoutAddingHistoryOrForcingAutomaticValues() async throws {
+        let suite = "Watchdog.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        let device = AutomationMockDevice(autoExposure: true)
+        model.selectCamera(camera("camera", device: device))
+        _ = await model.waitUntilLoaded()
+        try device.setValue(80, for: .brightness)
+        await model.ruleEngine.checkCamera()
+        XCTAssertEqual(device.currentValue(for: .brightness), 80)
+        model.ruleEngine.update(CameraRules(watchdog: true))
+        try device.setValue(250, for: .exposureAbsolute)
+        try device.setAutoExposure(enabled: false)
+        await model.ruleEngine.checkCamera()
+        XCTAssertEqual(try device.getAutoExposureMode(), 2)
+        XCTAssertEqual(device.currentValue(for: .exposureAbsolute), 250)
+        XCTAssertEqual(device.currentValue(for: .brightness), 50)
+        XCTAssertFalse(model.canUndo)
+        model.setValue(75, for: .brightness)
+        await model.drainIOQueue()
+        try device.setValue(30, for: .brightness)
+        device.ignoredWrite = .brightness
+        await model.ruleEngine.checkCamera()
+        XCTAssertTrue(model.ruleEngine.watchdogStatus?.contains("Brightness") == true)
+        device.ignoredWrite = nil
+        await model.ruleEngine.checkCamera()
+        XCTAssertEqual(device.currentValue(for: .brightness), 75)
+        model.selectCamera(nil)
+        try device.setValue(10, for: .brightness)
+        await model.ruleEngine.checkCamera()
+        XCTAssertEqual(device.currentValue(for: .brightness), 10)
+        XCTAssertNil(model.ruleEngine.watchdogStatus)
+    }
+
+    @MainActor
+    func testSwitchingCameraCancelsQueuedWatchdogCorrection() async throws {
+        let suite = "Watchdog.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        let device = TestCameraDevice()
+        await load(model, device: device)
+        model.ruleEngine.update(CameraRules(watchdog: true))
+        try device.setValue(18, for: .brightness)
+        let gate = DispatchSemaphore(value: 0)
+        model.runOnIOQueue { _ = gate.wait(timeout: .now() + 3) }
+        let check = Task { await model.ruleEngine.checkCamera() }
+        let deadline = ContinuousClock.now + .seconds(1)
+        while !model.ruleEngine.checking && ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertTrue(model.ruleEngine.checking)
+        model.selectCamera(camera("second", device: nil))
+        gate.signal()
+        await check.value
+        XCTAssertEqual(device.writes, [18])
+        XCTAssertFalse(model.ruleEngine.checking)
+        XCTAssertFalse(model.ruleEngine.settings.watchdog)
+    }
+
+    @MainActor
+    func testFramingControlsRequireBothReadAndWriteAndCaptureOnlySupportedAxes() async {
+        let suite = "Framing.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = CameraViewModel(persistence: SettingsPersistence(defaults: defaults))
+        for info: UVCInfoCapabilities in [[.supportsGet], [.supportsSet], [.supportsGet, .supportsSet, .disabled]] {
+            let device = TestCameraDevice(control: .panAbsolute, info: info)
+            XCTAssertFalse(device.canAdjust(.panAbsolute))
+        }
+        await load(model, device: TestCameraDevice(control: .panAbsolute, info: [.supportsGet]))
+        XCTAssertTrue(model.supportedControls.isEmpty)
+        let device = TestCameraDevice(control: .panAbsolute, info: [.supportsGet, .supportsSet])
+        await load(model, device: device)
+        XCTAssertEqual(model.supportedControls, [.panAbsolute])
+        XCTAssertEqual(model.availableGroups, [.pan])
+        XCTAssertEqual(model.snapshot(CameraPreset(name: "Position", values: [:])).values, ["panAbsolute": 8])
+        model.setValue(18, for: .tiltAbsolute)
+        model.setValue(13, for: .panAbsolute)
+        await model.drainIOQueue()
+        XCTAssertEqual(device.writes, [13])
+    }
+
     @MainActor
     private func load(_ model: CameraViewModel, device: TestCameraDevice) async {
         model.selectCamera(camera("camera", device: device))
@@ -678,6 +829,7 @@ private final class TestCameraDevice: CameraControlling, @unchecked Sendable {
     let isFocusAutoSupported = false
     private let control: UVCControl
     private let focusAuto: Bool?
+    private let info: UVCInfoCapabilities?
     private let writeBehavior: WriteBehavior
     private let lock = NSLock()
     private var value = 8
@@ -685,7 +837,8 @@ private final class TestCameraDevice: CameraControlling, @unchecked Sendable {
     private var rangeReadCount = 0
 
     init(control: UVCControl = .brightness, focusAuto: Bool? = nil,
-         writeBehavior: WriteBehavior = .apply) {
+         writeBehavior: WriteBehavior = .apply, info: UVCInfoCapabilities? = nil) {
+        self.info = info
         self.control = control
         self.focusAuto = focusAuto
         self.writeBehavior = writeBehavior
@@ -702,6 +855,10 @@ private final class TestCameraDevice: CameraControlling, @unchecked Sendable {
     }
 
     func isSupported(_ control: UVCControl) -> Bool { control == self.control }
+    func getInfo(for control: UVCControl) throws -> UVCInfoCapabilities {
+        guard let info, isSupported(control) else { throw TestError.unsupported }
+        return info
+    }
     func getRange(for control: UVCControl) throws -> UVCControlRange {
         lock.withLock { rangeReadCount += 1 }
         return UVCControlRange(minimum: 3, maximum: 23, resolution: 5, defaultValue: 8)

@@ -19,6 +19,7 @@
 		A100000008 /* CameraInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000008 /* CameraInfo.swift */; };
 		A100000009 /* CameraViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000009 /* CameraViewModel.swift */; };
 		A100000042 /* PresetActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000042 /* PresetActions.swift */; };
+		A100000102 /* CameraRuleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000102 /* CameraRuleEngine.swift */; };
 		A100000010 /* ControlState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000010 /* ControlState.swift */; };
 		A100000011 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B100000011 /* Assets.xcassets */; };
 		A100000012 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B100000012 /* AVFoundation.framework */; };
@@ -31,6 +32,7 @@
 		A100000019 /* SettingsPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000022 /* SettingsPersistence.swift */; };
 		A100000044 /* PresetSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000044 /* PresetSync.swift */; };
 		A100000043 /* CameraPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000043 /* CameraPreset.swift */; };
+		A100000101 /* CameraRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000101 /* CameraRules.swift */; };
 		A100000020 /* UVCControlProber.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000023 /* UVCControlProber.swift */; };
 		A100000021 /* CameraPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000024 /* CameraPreviewView.swift */; };
 		A100000022 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000025 /* SettingsView.swift */; };
@@ -50,6 +52,7 @@
 		A100000059 /* WidgetSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000059 /* WidgetSnapshotStore.swift */; };
 		A100000060 /* ShortcutRecorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000060 /* ShortcutRecorderView.swift */; };
 		A100000061 /* AutomationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000061 /* AutomationSettingsView.swift */; };
+		A100000103 /* CameraRulesSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000103 /* CameraRulesSection.swift */; };
 		A100000062 /* AutoLockHardware.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000062 /* AutoLockHardware.swift */; };
 		A100000070 /* mwc in Embed CLI Tool */ = {isa = PBXBuildFile; fileRef = B300000001 /* mwc */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		A100000071 /* MacWebcamWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B400000001 /* MacWebcamWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -82,6 +85,7 @@
 		A300000009 /* UVCDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000017 /* UVCDevice.swift */; };
 		A300000010 /* UVCDeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000019 /* UVCDeviceDiscovery.swift */; };
 		A300000011 /* CameraPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000043 /* CameraPreset.swift */; };
+		A300000101 /* CameraRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000101 /* CameraRules.swift */; };
 		A300000012 /* SettingsPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000022 /* SettingsPersistence.swift */; };
 		A300000013 /* CameraDiagnosticsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000026 /* CameraDiagnosticsModels.swift */; };
 		A300000014 /* CameraInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000008 /* CameraInfo.swift */; };
@@ -159,6 +163,7 @@
 		B100000008 /* CameraInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraInfo.swift; sourceTree = "<group>"; };
 		B100000009 /* CameraViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraViewModel.swift; sourceTree = "<group>"; };
 		B100000042 /* PresetActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresetActions.swift; sourceTree = "<group>"; };
+		B100000102 /* CameraRuleEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraRuleEngine.swift; sourceTree = "<group>"; };
 		B100000010 /* ControlState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlState.swift; sourceTree = "<group>"; };
 		B100000011 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B100000012 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
@@ -174,6 +179,7 @@
 		B100000022 /* SettingsPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPersistence.swift; sourceTree = "<group>"; };
 		B100000044 /* PresetSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresetSync.swift; sourceTree = "<group>"; };
 		B100000043 /* CameraPreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPreset.swift; sourceTree = "<group>"; };
+		B100000101 /* CameraRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraRules.swift; sourceTree = "<group>"; };
 		B100000023 /* UVCControlProber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCControlProber.swift; sourceTree = "<group>"; };
 		B100000024 /* CameraPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPreviewView.swift; sourceTree = "<group>"; };
 		B100000025 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -194,6 +200,7 @@
 		B100000059 /* WidgetSnapshotStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotStore.swift; sourceTree = "<group>"; };
 		B100000060 /* ShortcutRecorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutRecorderView.swift; sourceTree = "<group>"; };
 		B100000061 /* AutomationSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationSettingsView.swift; sourceTree = "<group>"; };
+		B100000103 /* CameraRulesSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraRulesSection.swift; sourceTree = "<group>"; };
 		B200000001 /* UVCDescriptorParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCDescriptorParserTests.swift; sourceTree = "<group>"; };
 		B200000002 /* UVCValueCodecTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UVCValueCodecTests.swift; sourceTree = "<group>"; };
 		B200000003 /* SettingsPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPersistenceTests.swift; sourceTree = "<group>"; };
@@ -305,6 +312,7 @@
 				B100000030 /* AppTextSize.swift */,
 				B100000060 /* ShortcutRecorderView.swift */,
 				B100000061 /* AutomationSettingsView.swift */,
+				B100000103 /* CameraRulesSection.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -363,6 +371,7 @@
 			children = (
 				B100000009 /* CameraViewModel.swift */,
 				B100000042 /* PresetActions.swift */,
+				B100000102 /* CameraRuleEngine.swift */,
 				B100000010 /* ControlState.swift */,
 			);
 			path = ViewModel;
@@ -374,6 +383,7 @@
 				B100000022 /* SettingsPersistence.swift */,
 				B100000044 /* PresetSync.swift */,
 				B100000043 /* CameraPreset.swift */,
+				B100000101 /* CameraRules.swift */,
 			);
 			path = Persistence;
 			sourceTree = "<group>";
@@ -605,6 +615,7 @@
 				A100000008 /* CameraInfo.swift in Sources */,
 				A100000009 /* CameraViewModel.swift in Sources */,
 				A100000042 /* PresetActions.swift in Sources */,
+				A100000102 /* CameraRuleEngine.swift in Sources */,
 				A100000010 /* ControlState.swift in Sources */,
 				A100000014 /* UVCConstants.swift in Sources */,
 				A100000015 /* UVCDevice.swift in Sources */,
@@ -613,6 +624,7 @@
 				A100000019 /* SettingsPersistence.swift in Sources */,
 				A100000044 /* PresetSync.swift in Sources */,
 				A100000043 /* CameraPreset.swift in Sources */,
+				A100000101 /* CameraRules.swift in Sources */,
 				A100000020 /* UVCControlProber.swift in Sources */,
 				A100000021 /* CameraPreviewView.swift in Sources */,
 				A100000022 /* SettingsView.swift in Sources */,
@@ -632,6 +644,7 @@
 				A100000059 /* WidgetSnapshotStore.swift in Sources */,
 				A100000060 /* ShortcutRecorderView.swift in Sources */,
 				A100000061 /* AutomationSettingsView.swift in Sources */,
+				A100000103 /* CameraRulesSection.swift in Sources */,
 				A100000062 /* AutoLockHardware.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -676,6 +689,7 @@
 				A300000009 /* UVCDevice.swift in Sources */,
 				A300000010 /* UVCDeviceDiscovery.swift in Sources */,
 				A300000011 /* CameraPreset.swift in Sources */,
+				A300000101 /* CameraRules.swift in Sources */,
 				A300000012 /* SettingsPersistence.swift in Sources */,
 				A300000013 /* CameraDiagnosticsModels.swift in Sources */,
 				A300000014 /* CameraInfo.swift in Sources */,

@@ -17,6 +17,9 @@ A lightweight macOS menu bar app for controlling the image settings exposed by U
 ## Features
 
 - 📷 **Supports UVC-compliant USB cameras** and automatically shows the controls each device reports
+- 🎯 **Zoom, pan and tilt** in the Framing section on compatible UVC cameras
+- 🗓️ **App rules and weekly schedules** for automatically applying camera presets
+- 🛡️ **Optional Camera Watchdog** to restore settings changed by other apps
 - 🖥️ **Menu bar mode** and 🪟 **Standalone window mode**
 - 🎥 **Live camera preview** in the full window and, optionally, directly in the menu bar popover
 - 🤖 **Auto exposure, auto white balance & auto focus toggles**
@@ -80,6 +83,15 @@ No additional configuration is needed — the app has the sandbox disabled to al
 - **Text size** — use the minus, plus and reset buttons in **Settings → Appearance** or press `⌘−`, `⌘+` and `⌘0`. The app remembers the size (11–20 pt, default 13 pt) across all windows and the menu bar popover.
 - **Camera Diagnostics & Compatibility** — open **Settings → Open Diagnostics…** (or press `⇧⌘D` while the app is active) to inspect live UVC probe results, hardware min/max/default/step values, video formats, permissions, and failed control requests. Use **Export Diagnostic Report** to save a sanitized Markdown report (excluding serial numbers and camera images) for GitHub Issues or [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - **Automation & Integrations** — open **Settings → Open Automation & Integrations…** (or press `⇧⌘A` while the app is active) to configure global keyboard shortcuts, install the bundled `mwc` CLI, enable/inspect the `macwebcamcontroller://` URL scheme, export Raycast Script Commands or an Elgato Stream Deck Helper Pack, and manage the macOS Presets Widget. See [docs/AUTOMATION.md](docs/AUTOMATION.md) for the full reference.
+
+### Automatic camera settings
+
+Save a preset, then open **Settings → Open Automation & Integrations…** (`⇧⌘A`).
+Use **Add App Rule…** to associate an installed app with a preset, or **Add Schedule…**
+to choose weekdays and a local start time. A matching foreground app takes priority
+over today's most recent scheduled preset. Enable **Camera Watchdog** to restore
+camera settings if another app changes them. These options are local to the selected
+camera and work while MacWebcamController is running. See [rule behavior](docs/AUTOMATION.md#app-rules-schedules-and-camera-watchdog).
 
 ### Presets
 
@@ -209,8 +221,16 @@ Homebrew updates.
 | Powerline Frequency    | Processing Unit  | no     |
 | Exposure (absolute)    | Camera Terminal  | no     |
 | Focus (absolute)       | Camera Terminal  | no     |
+| Zoom (absolute)        | Camera Terminal  | no     |
+| Pan (absolute)         | Camera Terminal  | yes    |
+| Tilt (absolute)        | Camera Terminal  | yes    |
 
 Not all cameras support all controls — unsupported controls are automatically hidden in both the menu bar popover and the full window.
+**Framing** appears only if the selected camera exposes a usable absolute zoom,
+pan or tilt control. Each axis needs read and write support and a valid range.
+Values use the camera's native units. Relative-only and vendor-specific controls
+are unsupported. You can also add supported axes to the menu bar and presets.
+
 Auto exposure, auto white balance and auto focus toggles are shown only when the camera reports support for them.
 
 ---

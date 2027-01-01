@@ -17,6 +17,9 @@ extension UVCControl {
         case .powerlineFrequency:      "anti-flicker"
         case .exposureAbsolute:        "exposure"
         case .focusAbsolute:           "focus"
+        case .zoomAbsolute:            "zoom"
+        case .panAbsolute:             "pan"
+        case .tiltAbsolute:            "tilt"
         }
     }
 
@@ -48,6 +51,9 @@ extension UVCControl {
             return .exposureAbsolute
         case "focus", "focusabsolute":
             return .focusAbsolute
+        case "zoom", "zoomabsolute": return .zoomAbsolute
+        case "pan", "panabsolute": return .panAbsolute
+        case "tilt", "tiltabsolute": return .tiltAbsolute
         default:
             return nil
         }

@@ -491,7 +491,7 @@ enum DirectUVCExecutor {
             let unitPresent = control.unitType == .processingUnit
                 ? device.processingUnitID != 0
                 : device.cameraTerminalID != 0
-            guard unitPresent, device.isSupported(control) else { continue }
+            guard unitPresent, device.canAdjust(control) else { continue }
             guard let current = try? device.getValue(for: control),
                   let range = try? device.getRange(for: control, currentValue: current) else { continue }
             controls.append(AutomationControlSummary(
@@ -548,7 +548,7 @@ enum DirectUVCExecutor {
         let unitPresent = control.unitType == .processingUnit
             ? device.processingUnitID != 0
             : device.cameraTerminalID != 0
-        guard unitPresent, device.isSupported(control),
+        guard unitPresent, device.canAdjust(control),
               let current = try? device.getValue(for: control),
               let range = try? device.getRange(for: control, currentValue: current) else {
             return nil
@@ -767,7 +767,7 @@ enum DirectUVCExecutor {
                 af = enabled
             }
             for control in preset.includedControls {
-                guard let value = preset.values[control.rawValue], device.isSupported(control),
+                guard let value = preset.values[control.rawValue], device.canAdjust(control),
                       !control.isManagedAutomatically(autoExposure: ae, autoWhiteBalance: wb, autoFocus: af)
                 else { continue }
                 values.append((control, value))

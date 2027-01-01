@@ -71,6 +71,12 @@ enum UVCControl: String, CaseIterable, Identifiable, Sendable {
     case powerlineFrequency
     case exposureAbsolute
     case focusAbsolute
+    case zoomAbsolute
+    case panAbsolute
+    case tiltAbsolute
+
+    var isPanTilt: Bool { self == .panAbsolute || self == .tiltAbsolute }
+    var isFraming: Bool { self == .zoomAbsolute || isPanTilt }
 
     var id: String { rawValue }
 
@@ -88,13 +94,15 @@ enum UVCControl: String, CaseIterable, Identifiable, Sendable {
         case .powerlineFrequency: 0x05
         case .exposureAbsolute: 0x04
         case .focusAbsolute: 0x06
+        case .zoomAbsolute: 0x0B
+        case .panAbsolute, .tiltAbsolute: 0x0D
         }
     }
 
     /// Which UVC unit this control belongs to.
     var unitType: UVCUnitType {
         switch self {
-        case .exposureAbsolute, .focusAbsolute:
+        case .exposureAbsolute, .focusAbsolute, .zoomAbsolute, .panAbsolute, .tiltAbsolute:
             .cameraTerminal
         default:
             .processingUnit
@@ -106,6 +114,7 @@ enum UVCControl: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .powerlineFrequency: 1
         case .exposureAbsolute: 4
+        case .panAbsolute, .tiltAbsolute: 8
         default: 2
         }
     }
@@ -113,7 +122,7 @@ enum UVCControl: String, CaseIterable, Identifiable, Sendable {
     /// Whether the control value is a signed integer.
     var isSigned: Bool {
         switch self {
-        case .brightness: true
+        case .brightness, .panAbsolute, .tiltAbsolute: true
         default: false
         }
     }
@@ -137,12 +146,15 @@ enum UVCControl: String, CaseIterable, Identifiable, Sendable {
         case .powerlineFrequency:      10  // PU D10
         case .exposureAbsolute:        3   // CT D3
         case .focusAbsolute:           5   // CT D5
+        case .zoomAbsolute:            9
+        case .panAbsolute, .tiltAbsolute: 11
         }
     }
 
     /// Human-readable representation of data length and signedness (e.g. `"2B signed"`).
     var dataFormatDescription: String {
-        "\(dataLength)B \(isSigned ? "signed" : "unsigned")"
+        if isPanTilt { return "2 × 4B signed" }
+        return "\(dataLength)B \(isSigned ? "signed" : "unsigned")"
     }
 
     /// Human-readable display name.
@@ -159,6 +171,9 @@ enum UVCControl: String, CaseIterable, Identifiable, Sendable {
         case .powerlineFrequency: "Anti-Flicker"
         case .exposureAbsolute: "Exposure"
         case .focusAbsolute: "Focus"
+        case .zoomAbsolute: "Zoom"
+        case .panAbsolute: "Pan"
+        case .tiltAbsolute: "Tilt"
         }
     }
 

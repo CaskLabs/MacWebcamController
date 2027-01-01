@@ -85,7 +85,7 @@ struct SettingsView: View {
             Section("Automation & Integrations") {
                 Toggle("Enable URL Scheme (macwebcamcontroller://)", isOn: $urlSchemeEnabled)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Configure Apple Shortcuts, global keyboard shortcuts, the mwc CLI, Stream Deck & Raycast packs, and the macOS Presets Widget.")
+                    Text("Set up app rules, schedules, Camera Watchdog, shortcuts and integrations.")
                         .foregroundStyle(.secondary)
                     Button("Open Automation & Integrations…", systemImage: "bolt.horizontal.circle", action: openAutomation)
                         .help("Open Automation & Integrations (⇧⌘A)")
@@ -163,13 +163,21 @@ struct QuickControls: RawRepresentable, Equatable {
 }
 
 private struct QuickControlSettings: View {
+    @Environment(CameraViewModel.self) private var model
+
+    private func visible(_ control: UVCControl) -> Bool {
+        !control.isFraming || model.supportedControls.contains(control)
+    }
+
+    private var order: [UVCControl] { layout.order.filter(visible) }
+    private var available: [UVCControl] { layout.available.filter(visible) }
     @AppStorage(QuickControls.key) private var layout = QuickControls()
 
     var body: some View {
         Section("Menu Bar Controls") {
             Text("Drag to reorder. Each camera shows only the controls it supports.")
                 .foregroundStyle(.secondary)
-            ForEach(layout.order) { control in
+            ForEach(order) { control in
                 HStack(spacing: 10) {
                     Image(systemName: "line.3.horizontal")
                         .foregroundStyle(.secondary)
@@ -180,12 +188,12 @@ private struct QuickControlSettings: View {
                     Button("Move \(control.displayName) up", systemImage: "chevron.up") {
                         move(control, by: -1)
                     }
-                    .disabled(layout.order.first == control)
+                    .disabled(order.first == control)
                     .help("Move up")
                     Button("Move \(control.displayName) down", systemImage: "chevron.down") {
                         move(control, by: 1)
                     }
-                    .disabled(layout.order.last == control)
+                    .disabled(order.last == control)
                     .help("Move down")
                     Button("Remove \(control.displayName)", systemImage: "minus.circle") {
                         layout.remove(control)
@@ -205,11 +213,11 @@ private struct QuickControlSettings: View {
             }
             HStack {
                 Menu("Add Control") {
-                    ForEach(layout.available) { control in
+                    ForEach(available) { control in
                         Button(control.displayName) { layout.add(control) }
                     }
                 }
-                .disabled(layout.available.isEmpty)
+                .disabled(available.isEmpty)
                 .fixedSize()
                 Spacer()
                 Button("Restore Defaults") { layout = QuickControls() }
@@ -219,8 +227,9 @@ private struct QuickControlSettings: View {
     }
 
     private func move(_ control: UVCControl, by offset: Int) {
-        guard let index = layout.order.firstIndex(of: control) else { return }
-        layout.move(control, to: index + offset)
+        guard let index = order.firstIndex(of: control), order.indices.contains(index + offset),
+              let target = layout.order.firstIndex(of: order[index + offset]) else { return }
+        layout.move(control, to: target)
     }
 }
 

@@ -40,6 +40,7 @@ final class CameraViewModel {
     var lastManualChange: (control: UVCControl, at: ContinuousClock.Instant)?
     var applyingSnapshot = false
     let presetSync = PresetSync()
+    let ruleEngine = CameraRuleEngine()
     var unavailableShortcuts: Set<Int> = []
 
     // Diagnostics: runtime failed UVC requests
@@ -144,6 +145,7 @@ final class CameraViewModel {
         lastManualChange = nil
         presets = camera.map { persistence.loadPresets(cameraID: $0.id) } ?? []
 
+        ruleEngine.select(self)
         presetSync.select(camera?.id, model: self)
 
         guard let camera, let device = camera.uvcDevice else {
@@ -313,7 +315,7 @@ final class CameraViewModel {
             let unitPresent = control.unitType == .processingUnit
                 ? device.processingUnitID != 0
                 : device.cameraTerminalID != 0
-            state.isSupported = unitPresent && device.isSupported(control) && !newlyUnsupported.contains(control)
+            state.isSupported = unitPresent && device.canAdjust(control) && (control.isFraming || !newlyUnsupported.contains(control))
 
             guard state.isSupported else {
                 updated[control] = state
@@ -324,7 +326,7 @@ final class CameraViewModel {
             do {
                 let hardwareCurrent = try device.getValue(for: control)
                 let range: UVCControlRange
-                if let cachedRange = workingRanges[control],
+                if !control.isFraming, let cachedRange = workingRanges[control],
                    hardwareCurrent >= cachedRange.minimum && hardwareCurrent <= cachedRange.maximum {
                     range = cachedRange
                 } else {
@@ -435,7 +437,9 @@ final class CameraViewModel {
             self.focusAutoEnabled = focusAutoEnabled
             self.isLoading = false
             self.resumeLoadWaiters()
-            if applyDefault, let preset = self.presets.first(where: { $0.isDefault == true }) {
+            self.ruleEngine.start()
+            if applyDefault, self.ruleEngine.current == nil,
+               let preset = self.presets.first(where: { $0.isDefault == true }) {
                 self.applyPreset(preset)
             }
         }
@@ -897,7 +901,7 @@ final class CameraViewModel {
 }
 
 /// Cancellation is read on the USB queue and written by the main actor.
-private final class CameraLoadRequest: @unchecked Sendable {
+final class CameraLoadRequest: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 
